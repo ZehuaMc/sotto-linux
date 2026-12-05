@@ -11,6 +11,10 @@ import (
 // ErrLimit identifies selections rejected before allocating screenshot storage.
 var ErrLimit = errors.New("capture: resource limit exceeded")
 
+var ErrRegionLimit = errors.New("capture: selected region exceeds resource limit")
+
+var ErrRegionToolUnavailable = errors.New("capture: screenshot tool unavailable")
+
 // pixelBytes validates physical coordinates before GDI allocation or narrowing
 // to Win32 types.
 func pixelBytes(x, y, w, h int64, maxPixels int) (int, error) {

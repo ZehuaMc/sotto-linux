@@ -68,6 +68,7 @@ type application struct {
 	selectionButton selectionButton
 
 	tray            *mygo.Tray      // main thread only
+	offTrayClick    func()          // main thread only
 	trayMenuOpen    bool            // main thread only, while Windows tracks a left-click popup
 	lastTrayDismiss trayAutoDismiss // main thread only
 	keys            credentialStore
@@ -136,7 +137,9 @@ func (a *application) ready() {
 	mygo.Theme.SetSource(mygo.ThemeSource(cfg.Appearance.Theme))
 	a.startHistory(cfg.History)
 
-	updater.SetAutomaticChecks(cfg.App.AutoUpdate)
+	if runtime.GOOS != "linux" {
+		updater.SetAutomaticChecks(cfg.App.AutoUpdate)
+	}
 	if a.cfgPath != "" {
 		if err := mygo.App.SetOpenAtLogin(cfg.App.OpenAtLogin); err != nil {
 			log.Printf("set open at login: %v", err)
@@ -160,11 +163,7 @@ func (a *application) ready() {
 			e.PreventDefault()
 		}
 	})
-	a.speaker = speech.New()
-	mygo.App.OnQuit(a.speaker.Close)
-	a.bubbles = bubble.NewManager(a.isQuitting, bubble.Actions{
-		Speak:               a.speaker.Speak,
-		PlayAudio:           a.speaker.PlayAudio,
+	bubbleActions := bubble.Actions{
 		Run:                 a.runTranslation,
 		Settings:            a.settings,
 		StartOCR:            a.startEntry,
@@ -173,11 +172,17 @@ func (a *application) ready() {
 		AdjustBodyFontSize:  a.adjustBodyFontSize,
 		OnInputAutoHide:     func(press selection.PrimaryPress) { a.recordTrayAutoDismiss(config.TrayActionPanel, press) },
 		ReplacementFeedback: a.overlays.ShowStatus,
-	})
+	}
+	if runtime.GOOS != "linux" {
+		a.speaker = speech.New()
+		mygo.App.OnQuit(a.speaker.Close)
+		bubbleActions.Speak, bubbleActions.PlayAudio = a.speaker.Speak, a.speaker.PlayAudio
+	}
+	a.bubbles = bubble.NewManager(a.isQuitting, bubbleActions)
 	mygo.Screen.OnDisplaysChanged(a.bubbles.RefreshDisplays)
 	a.overlays.AdjustBodyFontSize = a.adjustBodyFontSize
 	a.overlays.SetBodyFontSize(cfg.Appearance.BodyFontSize)
-	a.overlays.SetAutoHide(cfg.Translation.Minimal.AutoHide)
+	a.overlays.SetAutoHide(cfg.Translation.Minimal.AutoHide && runtime.GOOS != "linux")
 	mygo.Screen.OnDisplaysChanged(a.overlays.RefreshDisplays)
 	a.snip.IsQuitting = a.isQuitting
 	a.snip.Done = a.snipDone
@@ -196,7 +201,7 @@ func (a *application) ready() {
 	mygo.App.OnQuit(a.selectionButton.shutdown)
 	mygo.Screen.OnDisplaysChanged(a.selectionButton.dismiss)
 	a.mu.Lock()
-	log.Printf("ready: hotkeys in force: %v", a.hotkeys)
+	log.Printf("ready: requested hotkeys: %v", a.hotkeys)
 	a.mu.Unlock()
 }
 
@@ -286,7 +291,7 @@ func (a *application) applySettings(s config.Settings) {
 	a.cfg = s
 	a.mu.Unlock()
 
-	if s.App.AutoUpdate != old.App.AutoUpdate {
+	if runtime.GOOS != "linux" && s.App.AutoUpdate != old.App.AutoUpdate {
 		updater.SetAutomaticChecks(s.App.AutoUpdate)
 	}
 	if s.Appearance.Theme != old.Appearance.Theme && mygo.App.IsReady() {
@@ -295,7 +300,7 @@ func (a *application) applySettings(s config.Settings) {
 	if s.Translation.Bubble.AutoHide != old.Translation.Bubble.AutoHide {
 		a.bubbles.SetAutoHide(s.Translation.Bubble.AutoHide)
 	}
-	if s.Translation.Minimal.AutoHide != old.Translation.Minimal.AutoHide && mygo.App.IsReady() {
+	if runtime.GOOS != "linux" && s.Translation.Minimal.AutoHide != old.Translation.Minimal.AutoHide && mygo.App.IsReady() {
 		mygo.RunOnMain(func() { a.overlays.SetAutoHide(s.Translation.Minimal.AutoHide) })
 	}
 	if s.Appearance.BodyFontSize != old.Appearance.BodyFontSize && mygo.App.IsReady() {
@@ -303,6 +308,9 @@ func (a *application) applySettings(s config.Settings) {
 	}
 	if s.Translation.IsMinimal() != old.Translation.IsMinimal() && mygo.App.IsReady() {
 		mygo.RunOnMain(a.refreshTrayMode)
+	}
+	if !trayMenuOnDemand && s.App.TrayClickAction != old.App.TrayClickAction && mygo.App.IsReady() {
+		mygo.RunOnMain(a.syncTrayClick)
 	}
 	if s.Selection.ShowButton != old.Selection.ShowButton && mygo.App.IsReady() {
 		mygo.RunOnMain(a.updateSelectionButton)
@@ -340,7 +348,7 @@ func (a *application) startEntryWithSelection(action string, grab func(context.C
 	}
 	// A mode switch applies to the next entry, even while this one is acquiring input.
 	task := a.beginEntry(action)
-	if action == "selection" || task.minimal {
+	if action == "selection" || task.minimal || (runtime.GOOS == "linux" && (action == "ocr" || action == bubble.TriggerOCRText)) {
 		task.cursor = mygo.Screen.CursorScreenPoint()
 	}
 	if action != "selection" {
@@ -480,6 +488,12 @@ func selectionFeedback(err error, minimal bool) bubble.TaskStatus {
 		return bubble.TaskStatus{Phase: "error", Message: "请先在其他应用中选中文字"}
 	case errors.Is(err, selection.ErrShortcutHeld):
 		return bubble.TaskStatus{Phase: "error", Message: "请松开快捷键和鼠标按键后重试"}
+	case errors.Is(err, selection.ErrSelectionTooLong):
+		return bubble.TaskStatus{Phase: "error", Message: translate.UserMessage(translate.ErrInputLimit)}
+	case errors.Is(err, selection.ErrPrimaryUnavailable):
+		return bubble.TaskStatus{Phase: "error", Message: "请安装 wl-clipboard 后再使用划词翻译"}
+	case errors.Is(err, selection.ErrNoPrimarySelection):
+		return bubble.TaskStatus{Phase: "error", Message: "没有可读取的选区，请重新选中文字，或试试截图翻译"}
 	case errors.Is(err, selection.ErrNoSelection):
 		return bubble.TaskStatus{Phase: "error", Message: "请先选中文字再试"}
 	case errors.Is(err, selection.ErrProtectedSelection):
@@ -513,11 +527,28 @@ func (a *application) setUpTray() {
 		return
 	}
 	a.tray = tray
-	tray.OnClick(a.onTrayClick)
+	a.syncTrayClick()
 	if trayMenuOnDemand {
 		tray.OnRightClick(a.popUpTrayMenu)
 	} else {
 		tray.OnRightClick(a.clearTrayAutoDismiss)
+	}
+}
+
+// On Linux, StatusNotifierItem opens the menu on left-click only when no
+// activation handler is attached. Detach OnClick for the menu action so
+// left-clicking opens the native menu instead of calling a no-op PopUpMenu.
+func (a *application) syncTrayClick() {
+	if a.tray == nil {
+		return
+	}
+	want := trayMenuOnDemand || a.settings().App.TrayClickAction != config.TrayActionMenu
+	switch {
+	case want && a.offTrayClick == nil:
+		a.offTrayClick = a.tray.OnClick(a.onTrayClick)
+	case !want && a.offTrayClick != nil:
+		a.offTrayClick()
+		a.offTrayClick = nil
 	}
 }
 
@@ -625,7 +656,7 @@ func (a *application) refreshTrayMode() {
 
 // refreshTrayMenu publishes current mode, shortcut and window state.
 func (a *application) refreshTrayMenu() {
-	if trayMenuOnDemand {
+	if trayMenuOnDemand || !mygo.App.IsReady() {
 		return
 	}
 	mygo.RunOnMain(func() {
@@ -640,7 +671,10 @@ func (a *application) trayMenu() *mygo.Menu {
 		Label: "设置", Click: func(*mygo.MenuItem, *mygo.Window) { a.showSettings(nil) },
 	})
 	items = append(items, a.platformMenuItems()...)
-	items = append(items, updater.MenuItem(), mygo.Separator(), &mygo.MenuItem{Label: "退出 Sotto", Role: mygo.RoleQuit})
+	if runtime.GOOS != "linux" {
+		items = append(items, updater.MenuItem())
+	}
+	items = append(items, mygo.Separator(), &mygo.MenuItem{Label: "退出 Sotto", Role: mygo.RoleQuit})
 	return mygo.NewMenu(items)
 }
 
@@ -660,7 +694,7 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 		selectionHint.Label += "（快捷键未生效）"
 	}
 
-	return []*mygo.MenuItem{
+	items := []*mygo.MenuItem{
 		{Label: hotkeyLabels["panel"], Accelerator: panelKey, Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.startEntry("panel")
 		}},
@@ -677,6 +711,24 @@ func (a *application) trayTranslationItems() []*mygo.MenuItem {
 				go a.toggleMinimalTranslation()
 			}},
 	}
+	if desktop, ok := a.shortcutBackend.(hotkey.DesktopBindings); ok {
+		for _, item := range items {
+			if item.Accelerator == "" {
+				continue
+			}
+			keys, answered := desktop.DesktopKeys(item.Accelerator)
+			item.Accelerator = ""
+			switch {
+			case !answered:
+				item.Label += "（等待桌面确认）"
+			case keys == "":
+				item.Label += "（快捷键未生效）"
+			default:
+				item.Label += "　" + keys
+			}
+		}
+	}
+	return items
 }
 
 func (a *application) setOpenAtLogin(open bool) error {
@@ -895,6 +947,8 @@ func (a *application) settingsController() *settings.View {
 		OpenBackup:             a.openSettingsBackup,
 		PreviousBackup:         a.previousBackup,
 		RestoreBackup:          a.restoreSettingsBackup,
+		DesktopHotkeys:         a.desktopShortcutStatus,
+		LinuxDesktop:           runtime.GOOS == "linux",
 		Invalidate: func() {
 			a.mu.Lock()
 			w := a.settingsWin

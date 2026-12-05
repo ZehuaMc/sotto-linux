@@ -21,7 +21,7 @@ func (v *bubbleView) renderDictionary(c *ui.Context, p bubblePalette, service st
 					label = pron.Accent
 				}
 				ui.Text(c, label).FontSize(12 * scale).TextColor(p.muted).Selectable().SelectionColor(p.selection)
-				if pron.AudioURL != "" {
+				if pron.AudioURL != "" && v.actions.playAudio != nil {
 					hasAudio = true
 					label := "播放发音"
 					if pron.Accent != "" {

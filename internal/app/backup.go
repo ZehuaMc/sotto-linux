@@ -400,8 +400,8 @@ func (a *application) commitBackupHotkeys(cfg *config.Settings, previous config.
 		}
 		desired[action] = parsed.String()
 	}
-	return commitHotkeys(old, desired, func(value string) error {
-		if err := a.shortcutBackend.Register(value, a.onShortcut(value)); err != nil {
+	return commitHotkeys(old, desired, func(action, value string) error {
+		if err := a.registerShortcut(action, value); err != nil {
 			return usermessage.Explain(err, "快捷键注册失败，请勾选「保留本机快捷键」后重试")
 		}
 		return nil

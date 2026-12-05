@@ -210,10 +210,10 @@ type TaskStatus struct {
 	ReplacementContext context.Context
 }
 
-// Windows normally activates the result, while macOS only takes focus
-// for explicit input. Toolbar results leave the source app active on both.
+// Windows normally activates the result, while macOS and Linux only take focus
+// for explicit input. Toolbar results leave the source app active on all platforms.
 func (s TaskStatus) showInactive(goos string, focus bool) bool {
-	return !focus && (goos == "darwin" || s.KeepSourceFocus)
+	return !focus && (goos == "darwin" || goos == "linux" || s.KeepSourceFocus)
 }
 
 // ShowTask starts a fresh session in the shared transient window.

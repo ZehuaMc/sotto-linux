@@ -50,7 +50,7 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			defer v.mu.Unlock()
 			v.enqueueOpenAtLoginLocked(on)
 		})
-		renderSettingRow(c, p, "点击托盘图标", "左键点击托盘图标时执行，右键打开菜单", true, func() {
+		renderSettingRow(c, p, "点击托盘图标", "左键点击托盘图标时执行，右键打开菜单", !v.actions.LinuxDesktop, func() {
 			renderSelect(c.Key("tray-click-action"), p, cfg.App.TrayClickAction, config.TrayClickActions, trayClickActionLabel, selectOptions{
 				label: "选择点击托盘图标动作", popup: "点击托盘图标选项", width: 176,
 			}, func(action string) {
@@ -58,9 +58,11 @@ func (v *View) renderGeneral(c *ui.Context, p settingsPalette) {
 			})
 		})
 
-		renderSwitchRow(c, p, "自动检查更新", "", "切换自动检查更新", cfg.App.AutoUpdate, false, false, func(on bool) {
-			v.changeSetting(func(next *config.Settings) { next.App.AutoUpdate = on })
-		})
+		if !v.actions.LinuxDesktop {
+			renderSwitchRow(c, p, "自动检查更新", "", "切换自动检查更新", cfg.App.AutoUpdate, false, false, func(on bool) {
+				v.changeSetting(func(next *config.Settings) { next.App.AutoUpdate = on })
+			})
+		}
 	})
 	v.renderHistorySettings(c, p, cfg.History)
 	v.renderBackupSettings(c, p)

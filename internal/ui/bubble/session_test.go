@@ -11,13 +11,13 @@ import (
 
 func TestToolbarResultKeepsSourceFocus(t *testing.T) {
 	// Taking focus before SnipDo restores it can immediately hide the bubble.
-	for _, goos := range []string{"windows", "darwin"} {
+	for _, goos := range []string{"windows", "darwin", "linux"} {
 		toolbar := TaskStatus{KeepSourceFocus: true}
 		if !toolbar.showInactive(goos, false) {
 			t.Errorf("%s: toolbar result would take focus", goos)
 		}
 		ordinary := TaskStatus{}
-		if ordinary.showInactive(goos, false) != (goos == "darwin") || ordinary.showInactive(goos, true) {
+		if ordinary.showInactive(goos, false) != (goos == "darwin" || goos == "linux") || ordinary.showInactive(goos, true) {
 			t.Errorf("%s: changed hotkey or input focus", goos)
 		}
 	}

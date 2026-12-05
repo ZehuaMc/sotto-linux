@@ -5,7 +5,7 @@
 <h1 align="center">Sotto</h1>
 
 <p align="center">
-  <strong>划词、截图、多引擎同屏对比——为 Windows 与 macOS 打造的轻量桌面翻译助手</strong>
+  <strong>划词、截图、多引擎同屏对比——为 Windows、macOS 与 Linux 打造的轻量桌面翻译助手</strong>
 </p>
 
 <p align="center">
@@ -42,10 +42,10 @@
 ### 3. 原生轻量，隐私从不妥协
 - 纯 Go 原生界面：全栈 `CGO_ENABLED=0` 构建，无需捆绑浏览器运行时，仅在查看导入的 MDict 词条时按需调用系统 WebView（Windows 为 WebView2）；macOS 无 Dock 图标、菜单栏常驻，译文浮窗默认不抢占当前窗口焦点，失焦即收。
 - 无感划词，守护剪贴板：优先通过系统无障碍接口（Windows UIA / macOS AX）直接读取选中文本，尽最大可能保持原剪贴板内容完整；也可开启「划词时保护剪贴板」，在无法完整备份时跳过模拟复制。
-- 截图 OCR 默认在本机运行。Windows 默认使用内置的 PP-OCR，启动失败时自动使用 Windows OCR，也可在「设置 → 文字识别」中直接选择 Windows OCR。macOS 默认使用 Apple Vision。
+- 截图 OCR 默认在本机运行。Windows 默认使用内置的 PP-OCR，启动失败时自动使用 Windows OCR，也可在「设置 → 文字识别」中直接选择 Windows OCR。macOS 默认使用 Apple Vision，Linux 默认使用本机 Tesseract。
 - 可在「设置 → 文字识别」中添加 OpenAI 兼容视觉模型、百度 OCR、腾讯云 OCR 或火山引擎 OCR，凭证与翻译服务分开保存。测试仅发送内置示例图。选择在线服务后，截图识字和截图翻译会把框选图片发送给所选服务，可能产生费用。恢复备份后需重新启用在线识别。
 - 内置离线英汉词典可秒查单英文词的音标与释义，也支持在「设置 → 翻译服务 → 词典」导入本地 MDX/MDD 词典，离线展示原版排版与配套音频。
-- 零遥测与系统级密钥托管：无任何埋点上报，所有 API 密钥均加密存储在 Windows 凭据管理器或 macOS 钥匙串中。
+- 零遥测与系统级密钥托管：无任何埋点上报，所有 API 密钥均加密存储在 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service 中。
 
 <p align="center">
   <img src="docs/images/dictionary-history-preview.png" width="100%" alt="Sotto 词典查词与本地翻译历史预览">
@@ -126,6 +126,22 @@
 2. 系统权限：划词翻译需要「辅助功能 (Accessibility)」权限；截图 OCR 需要「屏幕录制 (Screen Recording)」权限。
 
 </details>
+
+### Linux（CachyOS / KDE Plasma Wayland，x86_64）
+
+先安装系统依赖，再构建本地安装包。Sotto 本身安装到当前用户目录，无需 root：
+
+```bash
+sudo pacman -S --needed gtk3 gtk-layer-shell libayatana-appindicator webkit2gtk-4.1 libsecret sqlite \
+  xdg-desktop-portal-kde wl-clipboard spectacle tesseract tesseract-data-eng tesseract-data-chi_sim
+bun install --frozen-lockfile
+CGO_ENABLED=0 bun run build:linux:x64
+(cd build/linux-amd64 && sh install.sh)
+```
+
+从应用菜单启动 **Sotto**。按 Plasma 提示分配建议的 `Ctrl+Alt+A/S/D/F/H`，或到「系统设置 → 键盘 → 快捷键」搜索 Sotto。没有分配快捷键时，仍可从托盘打开输入面板、截图、历史和设置。
+
+划词读取支持 Wayland 主选区的应用，不改动常规剪贴板。截图由 Spectacle 框选，本机默认使用 Tesseract 识别简体中文和英文（也可在设置中切换在线 OCR 服务）；使用本机 OCR 时截图不上传，启用在线翻译源时只发送识别后的文字。此版本不提供划词悬浮按钮、原位替换、后台浮层点外自动隐藏、朗读或自动更新。如需更新，从托盘退出后安装新版即可。
 
 ## 本地开发与构建
 

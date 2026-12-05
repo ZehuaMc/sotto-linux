@@ -157,3 +157,9 @@ func UserError(err error) error {
 	}
 	return err
 }
+
+// DesktopBindings reports the result of a registration the compositor owns.
+type DesktopBindings interface {
+	RegisterDesktop(accel, label string, activate, changed func()) error
+	DesktopKeys(accel string) (keys string, answered bool)
+}

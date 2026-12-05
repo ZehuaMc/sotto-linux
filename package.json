@@ -15,6 +15,7 @@
     "build:win": "mygo build -platform windows/amd64,windows/arm64",
     "build:win:x64": "mygo build -platform windows/amd64",
     "build:win:arm64": "mygo build -platform windows/arm64",
+    "build:linux:x64": "mygo build -platform linux/amd64",
     "website:dev": "bun run --filter sotto-website dev",
     "website:build": "bun run --filter sotto-website build",
     "website:deploy": "bun run --filter sotto-website deploy",

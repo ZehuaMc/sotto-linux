@@ -2,10 +2,12 @@ package snip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"log"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -28,17 +30,18 @@ type Task interface {
 
 // Manager owns the pending snapshot and selection on the UI thread.
 type Manager struct {
-	screens        map[int64]*snipScreen
-	task           Task
-	releaseEscape  func()
-	shownAt        time.Time
-	IsQuitting     func() bool
-	Done           func(*Capture)
-	Failed         func(Task, error)
-	RegisterEscape func(func()) (func(), error)
-	SuspendResults func() func()
-	resumeResults  func()
-	ocr            *ocr.Screenshot
+	screens             map[int64]*snipScreen
+	task                Task
+	releaseEscape       func()
+	shownAt             time.Time
+	IsQuitting          func() bool
+	Done                func(*Capture)
+	Failed              func(Task, error)
+	RegisterEscape      func(func()) (func(), error)
+	SuspendResults      func() func()
+	resumeResults       func()
+	ocr                 *ocr.Screenshot
+	systemRegionWorkers sync.WaitGroup
 }
 
 // Keep each batch's admission until the UI has taken or dropped its pixels.
@@ -317,5 +320,63 @@ func (s *Manager) take(id int64, win *mygo.Window) (Task, *snipScreen) {
 func (s *Manager) HideStale() {
 	if s.task != nil && !s.task.Valid() {
 		s.cancelCurrent()
+	}
+}
+
+// ShowSystemRegion lets the compositor own the selection UI. The selected
+// image arrives already cropped and has no logical screen coordinates.
+func (s *Manager) ShowSystemRegion(task Task, engine *ocr.Screenshot, anchor mygo.Rectangle, selectRegion func(context.Context) (image.Image, error)) {
+	s.Hide()
+	s.task = task
+	s.ocr = engine
+	if s.SuspendResults != nil {
+		s.resumeResults = s.SuspendResults()
+	}
+	s.systemRegionWorkers.Go(func() {
+		ctx := task.Context()
+		img, err := takeSystemRegion(ctx, selectRegion)
+		if ctx.Err() == nil {
+			// Don't wait on the UI loop after quit has started. Only the
+			// acquisition worker owns subprocesses and temporary files.
+			mygo.App.WhenReady(func() { s.systemRegionReady(task, anchor, img, err) })
+		}
+	})
+}
+
+// WaitSystemRegions is called after the UI loop exits, never from an event.
+func (s *Manager) WaitSystemRegions() { s.systemRegionWorkers.Wait() }
+
+func takeSystemRegion(ctx context.Context, selectRegion func(context.Context) (image.Image, error)) (image.Image, error) {
+	select {
+	case snapshotAdmission <- struct{}{}:
+		defer func() { <-snapshotAdmission }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return selectRegion(ctx)
+}
+
+func (s *Manager) systemRegionReady(task Task, anchor mygo.Rectangle, img image.Image, err error) {
+	if s.task != task || !task.Valid() {
+		return
+	}
+	var shot *Capture
+	if err == nil && s.Done != nil {
+		shot = &Capture{Task: task, Region: anchor, OCR: s.ocr, image: img, pixels: img.Bounds(), cropped: true}
+		s.ocr = nil
+	}
+	s.Hide()
+	switch {
+	case errors.Is(err, context.Canceled):
+		task.Cancel()
+	case err != nil && s.Failed != nil:
+		s.Failed(task, err)
+	case shot != nil:
+		s.Done(shot)
+	default:
+		task.Cancel()
 	}
 }

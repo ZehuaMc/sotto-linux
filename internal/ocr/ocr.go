@@ -193,12 +193,24 @@ func providedText(t Text) (string, error) {
 	return strings.Join(parts, sep), nil
 }
 
+var (
+	errTesseractUnavailable = errors.New("Tesseract unavailable")
+	errTesseractModels      = errors.New("Tesseract models unavailable")
+	errTesseractLanguage    = errors.New("Tesseract language unsupported")
+)
+
 // FailureFeedback explains recognition errors and whether selecting a new region can help.
 func FailureFeedback(err error) (message string, retryRegion bool) {
 	var online onlineError
 	switch {
 	case errors.As(err, &online):
 		return online.Error(), false
+	case errors.Is(err, errTesseractUnavailable):
+		return "请安装 Tesseract 后再使用截图翻译", false
+	case errors.Is(err, errTesseractModels):
+		return "请安装 Tesseract 的简体中文和英文识别数据后重试", false
+	case errors.Is(err, errTesseractLanguage):
+		return "当前 Linux OCR 支持简体中文和英文", false
 	case errors.Is(err, context.Canceled):
 		return "文字识别已取消", true
 	case errors.Is(err, context.DeadlineExceeded):

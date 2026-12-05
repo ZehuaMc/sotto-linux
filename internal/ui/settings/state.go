@@ -55,6 +55,8 @@ type Actions struct {
 	DeeplUsage             func(context.Context) (DeeplUsage, error)
 	SaveHotkey             func(action, accel string) error
 	HotkeyErrors           func() map[string]string
+	DesktopHotkeys         func() map[string]string
+	LinuxDesktop           bool
 	Invalidate             func()
 	MDictBooks             func() []mdict.Book
 	ImportMDict            func(context.Context, string) error

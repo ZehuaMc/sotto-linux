@@ -235,7 +235,6 @@ func (a *application) showHistory() {
 		OpenStore:    a.initializeHistory,
 		Post:         func(f func()) { w.Update(f) },
 		Copy:         func(text string) error { return mygo.Clipboard.Write(transfer.TextData(text)) },
-		Speak:        a.speaker.Speak,
 		Close:        func() { w.Close() },
 		OpenServices: func() { a.showServiceSettings(w) },
 		GetSettings:  a.settings,
@@ -247,6 +246,9 @@ func (a *application) showHistory() {
 			// Translation can finish recording after the transient window closes.
 			return a.retranslateHistory(a.historyCtx, entry, task)
 		},
+	}
+	if a.speaker != nil {
+		actions.Speak = a.speaker.Speak
 	}
 	view := historyview.New(a.history, actions, time.Now)
 	w = mygo.NewWindow(platform.HistoryWindow(mygo.WindowOptions{

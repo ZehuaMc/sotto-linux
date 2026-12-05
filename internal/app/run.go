@@ -3,6 +3,7 @@ package app
 
 import (
 	"os"
+	"runtime"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -45,12 +46,16 @@ func Run() error {
 		return nil
 	}
 	defer a.closeHistory()
+	defer a.snip.WaitSystemRegions()
+	defer a.entry.cancel()
 	// Apply Sotto's saved preference before the updater's ready callback schedules checks.
-	mygo.Use(native.New(updater.Options{
-		Language:               "zh-Hans",
-		Icon:                   resources.UpdaterIcon,
-		DisableAutomaticChecks: true,
-	}))
+	if runtime.GOOS != "linux" {
+		mygo.Use(native.New(updater.Options{
+			Language:               "zh-Hans",
+			Icon:                   resources.UpdaterIcon,
+			DisableAutomaticChecks: true,
+		}))
+	}
 	err = mygo.App.Run()
 	ocr.WaitForScreenshotWorkers()
 	return err

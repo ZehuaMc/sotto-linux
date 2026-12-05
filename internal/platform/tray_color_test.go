@@ -1,3 +1,5 @@
+//go:build windows || linux
+
 package platform
 
 import (
@@ -7,8 +9,8 @@ import (
 	"testing"
 )
 
-func TestWindowsTrayKeepsBrandColorsAcrossModes(t *testing.T) {
-	// Sharing the Mac template replaced the original full-color Windows tray icon.
+func TestColorTrayKeepsBrandColorsAcrossModes(t *testing.T) {
+	// Linux had an empty icon, and a Mac template would lose the brand colors.
 	var bluePixels [2]int
 	for i, tip := range []string{"Sotto · 气泡模式", "Sotto · 简约模式"} {
 		opts := TrayOptions(i == 1)

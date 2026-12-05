@@ -2,11 +2,11 @@
 
 ## Platform
 
-Windows 10/11 (amd64 and arm64) and macOS 14+ on Apple silicon (arm64). Both platforms are supported release targets.
+Windows 10/11 (amd64 and arm64) and macOS 14+ on Apple silicon (arm64). These are supported release targets. CachyOS x86_64 with KDE Plasma Wayland is a local Linux build target.
 
 ## Stack
 
-Both desktop apps use a pure-Go backend (`CGO_ENABLED=0`) and MyGo for native screenshot selection, translation bubbles, settings, and updates. Expanded MDict entries show their original layout in a system WebView when visible, with WebView2 on Windows. If the preview fails, the card shows the native text definition.
+Desktop builds use a pure-Go backend (`CGO_ENABLED=0`) and MyGo for translation bubbles, settings, and updates. Windows and macOS use native Sotto snip overlays; Plasma uses Spectacle. Expanded MDict entries show their original layout in a system WebView when visible, with WebView2 on Windows. If the preview fails, the card shows the native text definition.
 
 On macOS, `purego` and `purego/objc` bridge Accessibility selection with a guarded pasteboard
 fallback, ScreenCaptureKit capture, Vision OCR, and system speech. Sotto runs
@@ -44,7 +44,7 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 
 ## Operating Context
 
-- The global shortcuts use `Ctrl+Alt` on Windows and `⌥` on Mac. The default keys are `A` for typed input, `S` for OCR, `D` for selection, `F` to toggle Minimal Translation Mode, and `H` for Translation History.
+- The global shortcuts use `Ctrl+Alt` on Windows and as suggested bindings on Linux and `⌥` on Mac. The default keys are `A` for typed input, `S` for OCR, `D` for selection, `F` to toggle Minimal Translation Mode, and `H` for Translation History.
 - The bubble opens near the selection or screen region, hides on blur, and can be pinned.
 - Settings live in a separate window; API keys live in the OS keyring, never in settings JSON.
 - `Enter` translates; `Shift+Enter` inserts a newline.
@@ -61,7 +61,7 @@ A local Windows and macOS utility that combines selection capture, OCR, and mult
 - Window presentation: The translation bubble is frameless, fixed-width, skips the taskbar, and sizes dynamically to content within display bounds. Full lifecycle and state contracts follow `docs/translation-state.md`.
 - General chat services can translate, polish, summarize, or run a custom prompt per service instance. Long translations are chunked and merged. Other modes use the full original input. Results stream into individual cards.
 - English results expose the five naming styles as copy actions.
-- Hard technical constraints: Windows and macOS, pure Go, `CGO_ENABLED=0`, pinned MyGo desktop/UI APIs and a project-owned purego macOS bridge, whitelisted dependencies.
+- Hard technical constraints: pure Go, `CGO_ENABLED=0`, pinned MyGo desktop/UI APIs and a project-owned purego macOS bridge, whitelisted dependencies.
 
 ## Brand Commitments
 

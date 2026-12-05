@@ -371,20 +371,25 @@ type SelectionSettings struct {
 }
 
 const (
-	EnginePPOCR  = "ppocr"
-	EngineWinRT  = "winrt"
-	EngineVision = "vision"
+	EnginePPOCR     = "ppocr"
+	EngineWinRT     = "winrt"
+	EngineVision    = "vision"
+	EngineTesseract = "tesseract"
 )
 
 // Old settings and backups from the other platform use the native default.
 func ocrEngineFor(goos, engine string) string {
-	if goos == "darwin" {
+	switch goos {
+	case "darwin":
 		return EngineVision
+	case "linux":
+		return EngineTesseract
+	default:
+		if engine == EngineWinRT {
+			return EngineWinRT
+		}
+		return EnginePPOCR
 	}
-	if engine == EngineWinRT {
-		return EngineWinRT
-	}
-	return EnginePPOCR
 }
 
 type TranslationSettings struct {

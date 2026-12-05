@@ -172,3 +172,34 @@ func TestSnipClosingDropsFrameBeforeRendererDetaches(t *testing.T) {
 		t.Fatal("ended round still owns the display snapshot")
 	}
 }
+
+func TestSystemRegionIgnoresLateResultAndRestoresOverlays(t *testing.T) {
+	// A compositor picker may finish after a second action has replaced it.
+	var gate testGate
+	old := gate.Begin()
+	active := gate.Begin()
+	resumes, submits := 0, 0
+	anchor := mygo.Rectangle{X: 310, Y: 280}
+	img := image.NewRGBA(image.Rect(0, 0, 81, 44))
+	manager := Manager{task: active, resumeResults: func() { resumes++ }, Done: func(shot *Capture) {
+		submits++
+		got, err := shot.Crop(t.Context())
+		if got != img || err != nil || shot.Region != anchor {
+			t.Fatalf("compositor crop = %v, anchor = %+v, error = %v", got, shot.Region, err)
+		}
+	}}
+	manager.systemRegionReady(old, anchor, img, nil)
+	if resumes != 0 || submits != 0 {
+		t.Fatal("late image changed the active capture")
+	}
+	manager.systemRegionReady(active, anchor, img, nil)
+	if resumes != 1 || submits != 1 {
+		t.Fatalf("submit: resumed %d, submitted %d", resumes, submits)
+	}
+	canceled := gate.Begin()
+	manager.task, manager.resumeResults = canceled, func() { resumes++ }
+	manager.systemRegionReady(canceled, anchor, nil, context.Canceled)
+	if resumes != 2 || submits != 1 || canceled.Valid() {
+		t.Fatalf("Escape: resumed %d, submitted %d, valid %t", resumes, submits, canceled.Valid())
+	}
+}

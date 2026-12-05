@@ -67,6 +67,9 @@ var (
 	// ErrNoSelection: nothing was selected, or the foreground app
 	// ignored the simulated copy.
 	ErrNoSelection            = errors.New("no text selected")
+	ErrSelectionTooLong       = errors.New("selection is too long")
+	ErrNoPrimarySelection     = errors.New("no text in Wayland primary selection")
+	ErrPrimaryUnavailable     = errors.New("Wayland primary selection unavailable")
 	ErrSourceChanged          = errors.New("selection source changed")
 	ErrPasteUnavailable       = errors.New("paste is unavailable at the current selection")
 	ErrReplacementUnconfirmed = errors.New("replacement could not be confirmed")

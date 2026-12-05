@@ -40,6 +40,12 @@ func snapshotFailureStatus(err error) bubble.TaskStatus {
 	if message := platform.PermissionMessage(err); message != "" {
 		return bubble.TaskStatus{Phase: "error", Message: message}
 	}
+	if errors.Is(err, capture.ErrRegionToolUnavailable) {
+		return bubble.TaskStatus{Phase: "error", Message: "请安装 KDE Spectacle 后再使用截图翻译"}
+	}
+	if errors.Is(err, capture.ErrRegionLimit) {
+		return bubble.TaskStatus{Phase: bubble.PhaseScreenshotRetry, Message: capture.UserMessage(err)}
+	}
 	if errors.Is(err, capture.ErrLimit) {
 		return bubble.TaskStatus{Phase: "error", Message: "屏幕截图过大，请降低显示分辨率或减少启用的显示器后重试"}
 	}

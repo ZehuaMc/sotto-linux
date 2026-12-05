@@ -11,6 +11,7 @@ import (
 
 	"sotto/internal/config"
 	"sotto/internal/history"
+	"sotto/internal/hotkey"
 	"sotto/internal/keys"
 	"sotto/internal/ui/bubble"
 )
@@ -21,6 +22,7 @@ func TestBackupDialogFilename(t *testing.T) {
 	for platform, want := range map[string]string{
 		"darwin":  "Sotto-2026-12-11-1530",
 		"windows": "Sotto-2026-12-11-1530.sotto-backup",
+		"linux":   "Sotto-2026-12-11-1530.sotto-backup",
 	} {
 		if got := backupDialogFilename(date, platform); got != want {
 			t.Errorf("%s suggested filename = %q, want %q", platform, got, want)
@@ -388,5 +390,39 @@ func TestRestoreLocalEndpointRespectsExecutionPolicy(t *testing.T) {
 		if got.BaseURL != before.BaseURL || got.Enabled != next.Enabled || got.RunsFor("") || len(store.writes) != 0 {
 			t.Fatalf("restored endpoint or execution policy changed: %+v", got)
 		}
+	}
+}
+
+type desktopShortcutSpy struct {
+	hotkey.Backend
+	labels map[string]string
+}
+
+func (s *desktopShortcutSpy) RegisterDesktop(accel, label string, _, _ func()) error {
+	s.labels[accel] = label
+	return nil
+}
+func (*desktopShortcutSpy) DesktopKeys(string) (string, bool) { return "", false }
+func (s *desktopShortcutSpy) Unregister(accel string)         { delete(s.labels, accel) }
+
+func TestRestoreBackupRegistersDesktopShortcutsWithLabels(t *testing.T) {
+	// Restoring hotkeys on Linux must pass each action's portal description so
+	// Plasma shows readable labels instead of unnamed shortcuts.
+	local := config.Default()
+	imported := config.Default()
+	imported.Hotkeys.OcrText = "Ctrl+Shift+K"
+	spy := &desktopShortcutSpy{labels: map[string]string{}}
+	a := &application{
+		cfg:             local,
+		cfgPath:         filepath.Join(t.TempDir(), "settings.json"),
+		keys:            &serviceTestKeyring{values: map[string]string{}},
+		bubbles:         bubble.NewManager(nil, bubble.Actions{}),
+		shortcutBackend: spy,
+	}
+	if _, err := a.commitSettingsBackup(t.Context(), imported, nil, backupChoices{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := spy.labels["Ctrl+Shift+K"]; got != hotkeyLabels["ocrText"] {
+		t.Fatalf("desktop shortcut label = %q, want %q", got, hotkeyLabels["ocrText"])
 	}
 }

@@ -436,3 +436,19 @@ func TestRepairIncompleteOCR(t *testing.T) {
 		t.Fatalf("repair lost service: %+v", saved.Service)
 	}
 }
+
+func TestLinuxOCREnginePresentation(t *testing.T) {
+	// Linux settings must present Tesseract rather than Windows PP-OCR/WinRT options.
+	cfg := config.Default()
+	cfg.OCR.Engine = config.EngineTesseract
+	v := NewView(TabOCR, cfg, Actions{LinuxDesktop: true})
+	defer v.Dispose()
+	tt := ui.NewTester(func(c *ui.Context) { v.render(c, "linux") }, 660, 480)
+	radio, ok := tt.AccessByRole(ui.RoleRadio, "使用 Tesseract")
+	if !ok || !radio.Checked {
+		t.Fatalf("Linux Tesseract radio = %+v, ok=%t", radio, ok)
+	}
+	if _, ok := tt.AccessByRole(ui.RoleRadio, "使用 Windows OCR"); ok {
+		t.Fatal("Windows OCR appeared in Linux OCR settings")
+	}
+}

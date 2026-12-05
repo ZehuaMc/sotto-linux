@@ -155,7 +155,7 @@ func OpenBackup(path string) (*BackupFile, error) {
 	if err := jsonv2.Unmarshal(data, &file); err != nil || file.Format != backupFormat {
 		return nil, usermessage.New("请选择有效的 Sotto 备份文件")
 	}
-	if file.Version != backupVersion || (file.Platform != "windows" && file.Platform != "darwin") {
+	if file.Version != backupVersion || (file.Platform != "windows" && file.Platform != "darwin" && file.Platform != "linux") {
 		return nil, usermessage.New("当前版本不支持此备份格式")
 	}
 	if file.Encrypted() {

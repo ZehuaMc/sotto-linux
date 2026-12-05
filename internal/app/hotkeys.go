@@ -48,7 +48,12 @@ func (a *application) onShortcut(accel string) func() {
 		if action == "" {
 			return
 		}
-		if view != nil && view.CaptureGlobalHotkey(accel) {
+		recorded := accel
+		if desktop, ok := a.shortcutBackend.(hotkey.DesktopBindings); ok {
+			keys, _ := desktop.DesktopKeys(accel)
+			recorded = keys
+		}
+		if view != nil && recorded != "" && view.CaptureGlobalHotkey(recorded) {
 			return
 		}
 		switch action {
@@ -109,7 +114,7 @@ func (a *application) applyHotkeys(cfg config.HotkeySettings) error {
 			err = fmt.Errorf("该组合键已用于%s，请更换组合键", hotkeyLabels[owner])
 		} else {
 			owners[accel] = action
-			err = a.shortcutBackend.Register(accel, a.onShortcut(accel))
+			err = a.registerShortcut(action, accel)
 		}
 		if err != nil {
 			log.Printf("register hotkey %s (%s): %v", action, accel, err)
@@ -131,6 +136,45 @@ func (a *application) applyHotkeys(cfg config.HotkeySettings) error {
 	a.hotkeys, a.hotkeyErrors = active, failures
 	a.mu.Unlock()
 	return errors.Join(errs...)
+}
+
+func (a *application) registerShortcut(action, accel string) error {
+	activate := a.onShortcut(accel)
+	if desktop, ok := a.shortcutBackend.(hotkey.DesktopBindings); ok {
+		return desktop.RegisterDesktop(accel, hotkeyLabels[action], activate, func() {
+			a.mu.Lock()
+			w := a.settingsWin
+			a.mu.Unlock()
+			if w != nil {
+				w.Invalidate()
+			}
+			a.refreshTrayMenu()
+		})
+	}
+	return a.shortcutBackend.Register(accel, activate)
+}
+
+func (a *application) desktopShortcutStatus() map[string]string {
+	desktop, ok := a.shortcutBackend.(hotkey.DesktopBindings)
+	if !ok {
+		return nil
+	}
+	a.mu.Lock()
+	active := maps.Clone(a.hotkeys)
+	a.mu.Unlock()
+	status := make(map[string]string, len(active))
+	for action, accel := range active {
+		keys, answered := desktop.DesktopKeys(accel)
+		switch {
+		case !answered:
+			status[action] = "等待桌面确认快捷键"
+		case keys == "":
+			status[action] = "未生效：桌面未分配快捷键"
+		default:
+			status[action] = "系统绑定：" + keys
+		}
+	}
+	return status
 }
 
 func (a *application) shortcutErrors() map[string]string {
@@ -168,14 +212,13 @@ func (a *application) updateHotkey(action, value string) error {
 	}
 
 	// Build from active registrations so unrelated startup failures stay inactive.
-	register := func(key string) error { return a.shortcutBackend.Register(key, a.onShortcut(key)) }
 	publish := func(active map[string]string) {
 		a.mu.Lock()
 		a.hotkeys = active
 		delete(a.hotkeyErrors, action)
 		a.mu.Unlock()
 	}
-	if err := commitHotkeys(old, desired, register, a.shortcutBackend.Unregister, func() error { return a.persistSettings(s) }, publish); err != nil {
+	if err := commitHotkeys(old, desired, a.registerShortcut, a.shortcutBackend.Unregister, func() error { return a.persistSettings(s) }, publish); err != nil {
 		log.Printf("save hotkey: %v", err)
 		return hotkey.UserError(err)
 	}
@@ -196,7 +239,7 @@ func checkHotkeyConflict(settings config.HotkeySettings, action, value string) e
 // commitHotkeys leaves old registrations intact until persistence succeeds.
 // Callers serialize mutations; publish must update the callback routing before
 // obsolete registrations are released. Unchanged inactive actions stay inactive.
-func commitHotkeys(old, desired map[string]string, register func(string) error, unregister func(string), persist func() error, publish func(map[string]string)) error {
+func commitHotkeys(old, desired map[string]string, register func(action, value string) error, unregister func(string), persist func() error, publish func(map[string]string)) error {
 	held := map[string]bool{}
 	for _, value := range old {
 		held[value] = true
@@ -221,7 +264,7 @@ func commitHotkeys(old, desired map[string]string, register func(string) error, 
 		if held[value] {
 			continue
 		}
-		if err := register(value); err != nil {
+		if err := register(action, value); err != nil {
 			rollback()
 			return fmt.Errorf("%s：%w", hotkeyLabels[action], err)
 		}

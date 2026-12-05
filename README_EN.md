@@ -127,6 +127,22 @@ Download the package for your platform from [GitHub Releases](https://github.com
 
 </details>
 
+### Linux (CachyOS / KDE Plasma Wayland, x86_64)
+
+Build and install the local package. The installer registers Sotto with Plasma without root access; install the system dependencies first:
+
+```bash
+sudo pacman -S --needed gtk3 gtk-layer-shell libayatana-appindicator webkit2gtk-4.1 libsecret sqlite \
+  xdg-desktop-portal-kde wl-clipboard spectacle tesseract tesseract-data-eng tesseract-data-chi_sim
+bun install --frozen-lockfile
+CGO_ENABLED=0 bun run build:linux:x64
+(cd build/linux-amd64 && sh install.sh)
+```
+
+Launch **Sotto** from the application menu. Assign the suggested `Ctrl+Alt+A/S/D/F/H` shortcuts when Plasma asks, or search for Sotto in **System Settings → Keyboard → Shortcuts**. The tray menu opens the input panel, screenshot picker, history, and settings even without shortcuts.
+
+Selection translation reads the Wayland primary selection in apps that publish one; it does not change the normal clipboard. Screenshot translation uses Spectacle and offline Tesseract for simplified Chinese and English by default (or an online OCR service configured in Settings). With local OCR the capture stays local; enabled online translation providers receive the recognized text. The floating selection button, replace-in-place, global outside-click dismissal of passive results, speech and automatic updates are not available in this build. Update by quitting the tray app and installing the next local build.
+
 ## Development & Building
 
 Requires [Go](https://go.dev/) >= 1.27.3 and [Bun](https://bun.sh/):

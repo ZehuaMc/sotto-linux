@@ -17,6 +17,18 @@ export default defineConfig(({ command }) => ({
   resources: ["LICENSE"],
   // App icons are packaged by MyGo, and Go embeds the artwork used at runtime.
   resourcesExclude: ["icons"],
+  linux: {
+    command: "sotto",
+    comment: "Translate text, selections and screenshots",
+    formats: ["pkgbuild"],
+    depends: {
+      arch: [
+        "gtk-layer-shell", "libayatana-appindicator", "libsecret", "sqlite",
+        "xdg-desktop-portal-kde", "wl-clipboard", "spectacle",
+        "tesseract", "tesseract-data-eng", "tesseract-data-chi_sim",
+      ],
+    },
+  },
   macos: {
     icon: "resources/icons/app/app-icon.icns",
     minimumSystemVersion: "14.0",

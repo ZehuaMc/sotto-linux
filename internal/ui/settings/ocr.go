@@ -106,13 +106,16 @@ func (v *View) renderOCR(c *ui.Context, p settingsPalette, goos string) {
 	}
 	renderSettingsSection(c, p, "本机识别", "图片仅在本机处理", func() {
 		ui.RadioGroup(c, func() {
-			if goos == "darwin" {
+			switch goos {
+			case "darwin":
 				option(config.EngineVision, "Apple Vision", "使用 macOS 内置的文字识别功能", true, nil)
-				return
+			case "linux":
+				option(config.EngineTesseract, "Tesseract", "使用本机 Tesseract 识别简体中文和英文", true, nil)
+			default:
+				option(config.EnginePPOCR, "PP-OCR v6 Small（推荐）", "支持中文、英文、日文等，启动失败时使用 Windows OCR", true, nil)
+				ui.Box(c).FillWidth().Height(1).Background(p.border)
+				option(config.EngineWinRT, "Windows OCR", "使用系统已安装的 OCR 语言包", true, nil)
 			}
-			option(config.EnginePPOCR, "PP-OCR v6 Small（推荐）", "支持中文、英文、日文等，启动失败时使用 Windows OCR", true, nil)
-			ui.Box(c).FillWidth().Height(1).Background(p.border)
-			option(config.EngineWinRT, "Windows OCR", "使用系统已安装的 OCR 语言包", true, nil)
 		}).FillWidth().Gap(0).Label("本机识别")
 	})
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {

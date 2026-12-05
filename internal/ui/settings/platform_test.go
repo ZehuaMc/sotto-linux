@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -35,7 +36,13 @@ func TestSettingsPlatformShortcutPresentation(t *testing.T) {
 	for _, dark := range themes {
 		for _, width := range widths {
 			t.Run(fmt.Sprintf("dark=%t/width=%d", dark, width), func(t *testing.T) {
-				v := NewView(TabHotkeys, testSettingsConfig(), Actions{})
+				actions := Actions{LinuxDesktop: runtime.GOOS == "linux"}
+				if actions.LinuxDesktop {
+					actions.DesktopHotkeys = func() map[string]string {
+						return map[string]string{"panel": "系统绑定：Ctrl+Alt+A", "ocr": "等待桌面确认"}
+					}
+				}
+				v := NewView(TabHotkeys, testSettingsConfig(), actions)
 				defer v.Dispose()
 				tt := ui.NewTester(v.Render, width, 600)
 				tt.SetDark(dark)

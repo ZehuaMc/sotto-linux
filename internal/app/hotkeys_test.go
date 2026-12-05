@@ -284,7 +284,7 @@ func TestHotkeyCommitKeepsOldBindingOnFailure(t *testing.T) {
 			held := map[string]bool{"Ctrl+A": true, "Ctrl+S": true}
 			published := false
 			failure := errors.New("failed")
-			err := commitHotkeys(old, desired, func(s string) error {
+			err := commitHotkeys(old, desired, func(_, s string) error {
 				if !held["Ctrl+A"] || !held["Ctrl+S"] {
 					t.Fatal("released working shortcuts before commit")
 				}
@@ -312,7 +312,7 @@ func TestHotkeyCommitSwapsWithoutReregistering(t *testing.T) {
 	desired := map[string]string{"panel": "Ctrl+S", "ocr": "Ctrl+A"}
 	var active map[string]string
 	persisted := false
-	err := commitHotkeys(old, desired, func(string) error { t.Fatal("re-registered an existing binding"); return nil }, func(string) { t.Fatal("released a reused binding") }, func() error { persisted = true; return nil }, func(next map[string]string) {
+	err := commitHotkeys(old, desired, func(string, string) error { t.Fatal("re-registered an existing binding"); return nil }, func(string) { t.Fatal("released a reused binding") }, func() error { persisted = true; return nil }, func(next map[string]string) {
 		if !persisted {
 			t.Fatal("published before persistence")
 		}
@@ -328,7 +328,7 @@ func TestHotkeyCommitReleasesOnlyObsoleteBindingsAfterPublish(t *testing.T) {
 	desired := map[string]string{"panel": "Ctrl+B", "ocr": "Ctrl+S"}
 	published := false
 	var registered, removed string
-	err := commitHotkeys(old, desired, func(s string) error { registered = s; return nil }, func(s string) {
+	err := commitHotkeys(old, desired, func(_, s string) error { registered = s; return nil }, func(s string) {
 		if !published {
 			t.Fatal("released before publish")
 		}

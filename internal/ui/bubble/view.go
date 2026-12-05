@@ -846,6 +846,9 @@ func (v *bubbleView) onHidden() {
 }
 
 func (v *bubbleView) renderSpeakButton(c *ui.Context, p bubblePalette, key, label, tip, text, lang string, ready bool) {
+	if v.actions.speakText == nil {
+		return
+	}
 	v.renderPlaybackButton(c, p, key, label, tip, ready, func(done func(error)) func() {
 		if strings.TrimSpace(text) == "" || v.actions.speakText == nil {
 			return nil

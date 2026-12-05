@@ -10,6 +10,8 @@ For subsystem architectures and platform integration details, see [Windows Archi
 
 Tester does not create native windows; symbol loading does not prove actual selection capture or screen capture. Cross-compilation is not platform test execution. Default tests do not synthesize input, modify the general pasteboard, or capture the actual screen.
 
+Linux x86_64 on Plasma Wayland: [local build, engine probes and desktop acceptance](linux.md).
+
 ## Remote desktop selection
 
 - Enable the selection button on both computers. Connect with Windows Remote Desktop or Windows App on macOS. Drag and double-click in a remote editor. Verify the remote button stays visible and translates the selection. On a native miss the viewer should log `fallback=skipped reason=remote_client` without sending copy. Repeat with UU Remote and Sunlogin.

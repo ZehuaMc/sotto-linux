@@ -55,29 +55,33 @@ func (v *View) renderBehavior(c *ui.Context, p settingsPalette) {
 			v.changeSetting(func(next *config.Settings) { next.Translation.Bubble.AutoHide = on })
 		})
 		minimal := cfg.Translation.IsMinimal()
-		renderSwitchRow(c, p, "简约翻译模式", "划词和截图时只用首个可用的自动翻译服务，跳过手动服务、离线词典和其他模式", "切换简约翻译模式", minimal, true, false, func(on bool) {
+		renderSwitchRow(c, p, "简约翻译模式", "划词和截图时只用首个可用的自动翻译服务，跳过手动服务、离线词典和其他模式", "切换简约翻译模式", minimal, !v.actions.LinuxDesktop, false, func(on bool) {
 			v.mu.Lock()
 			defer v.mu.Unlock()
 			next := v.settings
 			next.Translation.SetMinimal(on)
 			v.enqueueToggleLocked(next, on, v.actions.SaveMinimalTranslation)
 		})
-		help := "简约浮层失去焦点时隐藏"
-		if !minimal {
-			help = "开启简约翻译模式后生效"
+		if !v.actions.LinuxDesktop {
+			help := "简约浮层失去焦点时隐藏"
+			if !minimal {
+				help = "开启简约翻译模式后生效"
+			}
+			renderSwitchRow(c, p, "简约浮层自动隐藏", help, "切换简约浮层自动隐藏", cfg.Translation.Minimal.AutoHide, false, false, func(on bool) {
+				v.changeSetting(func(next *config.Settings) { next.Translation.Minimal.AutoHide = on })
+			})
 		}
-		renderSwitchRow(c, p, "简约浮层自动隐藏", help, "切换简约浮层自动隐藏", cfg.Translation.Minimal.AutoHide, false, false, func(on bool) {
-			v.changeSetting(func(next *config.Settings) { next.Translation.Minimal.AutoHide = on })
-		})
 	})
-	renderSettingsSection(c, p, "划词", "", func() {
-		renderSwitchRow(c, p, "划词后显示翻译按钮", "用鼠标选中文字后，点击选区旁的按钮翻译", "切换划词翻译按钮", cfg.Selection.ShowButton, true, false, func(on bool) {
-			v.changeSetting(func(next *config.Settings) { next.Selection.ShowButton = on })
+	if !v.actions.LinuxDesktop {
+		renderSettingsSection(c, p, "划词", "", func() {
+			renderSwitchRow(c, p, "划词后显示翻译按钮", "用鼠标选中文字后，点击选区旁的按钮翻译", "切换划词翻译按钮", cfg.Selection.ShowButton, true, false, func(on bool) {
+				v.changeSetting(func(next *config.Settings) { next.Selection.ShowButton = on })
+			})
+			renderSwitchRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", "切换划词剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
+				v.changeSetting(func(next *config.Settings) { next.Selection.ProtectClipboard = on })
+			})
 		})
-		renderSwitchRow(c, p, "划词时保护剪贴板", "需要模拟复制时，若无法备份剪贴板，将跳过本次取词", "切换划词剪贴板保护", cfg.Selection.ProtectClipboard, false, false, func(on bool) {
-			v.changeSetting(func(next *config.Settings) { next.Selection.ProtectClipboard = on })
-		})
-	})
+	}
 }
 
 func (v *View) renderGlobalInstructions(c *ui.Context, p settingsPalette) {

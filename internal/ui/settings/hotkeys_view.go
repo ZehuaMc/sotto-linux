@@ -26,7 +26,15 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 		}
 	}
 
-	renderSettingsHeading(c, p, "快捷键", "点击组合键开始录制，按 Esc 取消，设置成功后立即生效，失败时保留原快捷键", settingsPageTitleSize)
+	description := "点击组合键开始录制，按 Esc 取消，设置成功后立即生效，失败时保留原快捷键"
+	if v.actions.LinuxDesktop {
+		description = "点击组合键开始录制，按 Esc 取消。保存后由桌面分配快捷键，可在系统设置中调整"
+	}
+	var desktop map[string]string
+	if v.actions.DesktopHotkeys != nil {
+		desktop = v.actions.DesktopHotkeys()
+	}
+	renderSettingsHeading(c, p, "快捷键", description, settingsPageTitleSize)
 	ui.Column(c).FillWidth().Gap(settingsSectionGap).Children(func() {
 		ui.Column(c).FillWidth().Radius(design.CardRadius).Background(p.card).Border(1, p.border).Children(func() {
 			for i, item := range settingsHotkeys {
@@ -93,7 +101,10 @@ func (v *View) renderHotkeys(c *ui.Context, p settingsPalette) {
 					if message := conflicts[item.id]; message != "" {
 						ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.error)
 					}
-					if item.id == "selection" && current == "" && !selectionButton {
+					if message := desktop[item.id]; message != "" && conflicts[item.id] == "" && !recording && !saving {
+						ui.Text(c, message).FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
+					}
+					if item.id == "selection" && current == "" && !selectionButton && !v.actions.LinuxDesktop {
 						ui.Text(c, "可在「翻译行为」中开启「划词后显示翻译按钮」").FillWidth().FontSize(12).LineHeight(1.6).TextColor(p.muted)
 					}
 					if recording {

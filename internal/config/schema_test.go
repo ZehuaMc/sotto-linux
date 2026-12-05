@@ -259,6 +259,9 @@ func TestOCREngineCompatibility(t *testing.T) {
 		{"darwin", "", EngineVision},
 		{"darwin", EngineWinRT, EngineVision},
 		{"darwin", EnginePPOCR, EngineVision},
+		{"linux", "", EngineTesseract},
+		{"linux", EnginePPOCR, EngineTesseract},
+		{"linux", EngineVision, EngineTesseract},
 	} {
 		if got := ocrEngineFor(tt.goos, tt.engine); got != tt.want {
 			t.Errorf("%s: %q became %q, want %q", tt.goos, tt.engine, got, tt.want)
