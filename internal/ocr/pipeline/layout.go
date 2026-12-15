@@ -1,16 +1,25 @@
 package pipeline
 
 import (
+	"cmp"
 	"fmt"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
+const (
+	MaxLayoutLines = 2000
+	MaxLayoutBytes = 1 << 20
+)
+
 type LayoutOptions struct {
+	// PreserveLines still orders boxes spatially but skips all joining.
 	PreserveLines bool
+	// KnownWord optionally validates English words split across a line break.
+	KnownWord func(string) bool
 }
 
 type Block struct {
@@ -28,13 +37,15 @@ type layoutRow struct {
 	indices []int
 	box     bounds
 	text    string
+	kind    string
+	columns bool
 }
 
 // Layout separates strong whitespace gutters before joining fragments. It
-// changes only inter-line separators; characters within a line are preserved.
+// retains original line indices even when repairing a verified split word.
 func Layout(lines []Line, options LayoutOptions) (Document, error) {
 	var doc Document
-	if len(lines) > 2000 {
+	if len(lines) > MaxLayoutLines {
 		return doc, fmt.Errorf("%w: layout lines", ErrLimit)
 	}
 	indices := make([]int, 0, len(lines))
@@ -42,7 +53,7 @@ func Layout(lines []Line, options LayoutOptions) (Document, error) {
 	textBytes := 0
 	for i, line := range lines {
 		textBytes += len(line.Text)
-		if textBytes > 1<<20 {
+		if textBytes > MaxLayoutBytes {
 			return doc, fmt.Errorf("%w: layout text", ErrLimit)
 		}
 		if !utf8.ValidString(line.Text) || strings.ContainsAny(line.Text, "\r\n") {
@@ -60,86 +71,85 @@ func Layout(lines []Line, options LayoutOptions) (Document, error) {
 			indices = append(indices, i)
 		}
 	}
-	groups := partition(indices, boxes, 0)
-	for _, group := range groups {
-		rows := makeRows(group, lines, boxes, options.PreserveLines)
-		if len(rows) == 0 {
-			continue
-		}
-		heights := make([]float64, len(rows))
-		region := rows[0].box
-		for i, r := range rows {
-			heights[i] = r.box.height()
-			region = region.union(r.box)
-		}
-		height := median(heights)
-		var block *Block
-		for i, row := range rows {
-			kind := "paragraph"
-			if options.PreserveLines || literal(row.text) || math.Abs(lines[row.indices[0]].Quad[1].Y-lines[row.indices[0]].Quad[0].Y) > .3*row.box.height() {
-				kind = "lines"
-			} else if listItem(row.text) {
-				kind = "list"
-			} else if row.box.height() > height*1.3 {
-				kind = "heading"
-			}
-			join := false
-			if i > 0 && block != nil && kind == "paragraph" && block.Kind == "paragraph" {
-				prev := rows[i-1]
-				gap := row.box.y0 - prev.box.y1
-				indent := math.Abs(row.box.x0 - prev.box.x0)
-				// A short previous row, changed indentation, large gap, or
-				// multiple boxes on one baseline makes joining ambiguous.
-				join = gap >= 0 && gap <= .8*min(row.box.height(), prev.box.height()) &&
-					indent <= .6*height && prev.box.width() >= .72*region.width() &&
-					max(row.box.height(), prev.box.height()) <= 1.3*min(row.box.height(), prev.box.height()) &&
-					proseLike(prev.text)
-			}
-			if !join {
-				doc.Blocks = append(doc.Blocks, Block{Kind: kind, Text: row.text, Rows: [][]int{row.indices}})
-				block = &doc.Blocks[len(doc.Blocks)-1]
-			} else {
-				block.Text = joinText(block.Text, row.text, false)
-				block.Rows = append(block.Rows, row.indices)
-			}
-		}
-	}
 	var text strings.Builder
-	for i, b := range doc.Blocks {
-		if i > 0 {
-			prev := doc.Blocks[i-1]
-			if (b.Kind == "lines" && prev.Kind == "lines") || (b.Kind == "list" && prev.Kind == "list") {
-				text.WriteByte('\n')
-			} else {
-				text.WriteString("\n\n")
-			}
-		}
-		text.WriteString(b.Text)
+	text.Grow(textBytes + 2*len(indices))
+	for _, group := range partition(indices, boxes, 0) {
+		rows := baselines(group, boxes, options.PreserveLines)
+		rows = mergeFragments(rows, lines, boxes)
+		metrics := measureRows(rows, lines, options.PreserveLines)
+		doc.appendRows(&text, rows, metrics, options.KnownWord)
 	}
 	doc.Text = text.String()
 	return doc, nil
 }
 
-func median(values []float64) float64 {
+func (doc *Document) appendRows(text *strings.Builder, rows []layoutRow, metrics rowMetrics, knownWord func(string) bool) {
+	var block Block
+	var start, firstRow int
+	action := paragraphBreak
+	for i, row := range rows {
+		if len(block.Rows) == 0 {
+			if len(doc.Blocks) > 0 {
+				prev := doc.Blocks[len(doc.Blocks)-1]
+				if action == lineBreak {
+					text.WriteByte('\n')
+				} else {
+					text.WriteString(BlockSeparator(prev.Kind, row.kind))
+				}
+			}
+			start = text.Len()
+			firstRow = i
+			block.Kind = row.kind
+		}
+		block.Rows = append(block.Rows, row.indices)
+
+		// Decide the boundary before writing a possible line-end hyphen.
+		action = paragraphBreak
+		if i+1 < len(rows) {
+			action = metrics.breakBefore(rows[firstRow:i+1], rows[i+1])
+			if action == wrap {
+				if writeWrap(text, row.text, rows[i+1].text, knownWord) {
+					continue
+				}
+				action = lineBreak
+			}
+		}
+		text.WriteString(row.text)
+		block.Text = text.String()[start:]
+		doc.Blocks = append(doc.Blocks, block)
+		block = Block{}
+	}
+}
+
+// BlockSeparator keeps consecutive list items and literal lines together
+// for both engine-provided blocks and locally reconstructed documents.
+func BlockSeparator(prev, next string) string {
+	if prev == next && (prev == "lines" || prev == "list") {
+		return "\n"
+	}
+	return "\n\n"
+}
+
+func medianInPlace(values []float64) float64 {
 	if len(values) == 0 {
 		return 0
 	}
-	copy := append([]float64(nil), values...)
-	sort.Float64s(copy)
-	return copy[len(copy)/2]
+	slices.Sort(values)
+	return values[len(values)/2]
 }
 
-func columnCut(indices []int, boxes []bounds) ([]int, []int) {
+func columnCut(indices []int, boxes []bounds) (left, right []int, height float64) {
 	if len(indices) < 2 {
-		return nil, nil
+		return nil, nil, 0
 	}
-	ordered := append([]int(nil), indices...)
-	sort.SliceStable(ordered, func(i, j int) bool { return boxes[ordered[i]].x0 < boxes[ordered[j]].x0 })
+	ordered := slices.Clone(indices)
+	slices.SortStableFunc(ordered, func(i, j int) int { return cmp.Compare(boxes[i].x0, boxes[j].x0) })
 	heights := make([]float64, len(indices))
 	for i, index := range indices {
 		heights[i] = boxes[index].height()
 	}
-	minGap := max(12, median(heights)*2)
+	height = medianInPlace(heights)
+	minGap := max(12, height*2)
 	end := boxes[ordered[0]].x1
 	best, cut := minGap, -1
 	for i := 1; i < len(ordered); i++ {
@@ -150,9 +160,14 @@ func columnCut(indices []int, boxes []bounds) ([]int, []int) {
 		end = max(end, b.x1)
 	}
 	if cut < 0 {
-		return nil, nil
+		return nil, nil, height
 	}
-	return ordered[:cut], ordered[cut:]
+	return ordered[:cut], ordered[cut:], height
+}
+
+func hasColumns(indices []int, boxes []bounds) bool {
+	left, _, _ := columnCut(indices, boxes)
+	return len(left) > 0
 }
 
 func partition(indices []int, boxes []bounds, depth int) [][]int {
@@ -162,16 +177,12 @@ func partition(indices []int, boxes []bounds, depth int) [][]int {
 	if len(indices) < 2 || depth >= 32 {
 		return [][]int{indices}
 	}
-	if left, right := columnCut(indices, boxes); len(left) > 0 {
+	left, right, height := columnCut(indices, boxes)
+	if len(left) > 0 {
 		return append(partition(left, boxes, depth+1), partition(right, boxes, depth+1)...)
 	}
-	ordered := append([]int(nil), indices...)
-	sort.SliceStable(ordered, func(i, j int) bool { return boxes[ordered[i]].y0 < boxes[ordered[j]].y0 })
-	heights := make([]float64, len(indices))
-	for i, index := range indices {
-		heights[i] = boxes[index].height()
-	}
-	height := median(heights)
+	ordered := slices.Clone(indices)
+	slices.SortStableFunc(ordered, func(i, j int) int { return cmp.Compare(boxes[i].y0, boxes[j].y0) })
 	end := boxes[ordered[0]].y1
 	best, cut := 0.0, -1
 	for i := 1; i < len(ordered); i++ {
@@ -184,125 +195,154 @@ func partition(indices []int, boxes []bounds, depth int) [][]int {
 	if cut > 0 {
 		// A spanning heading can hide a column gutter. Split at its blank
 		// band only when this exposes columns or a clear paragraph gap.
-		left, _ := columnCut(ordered[cut:], boxes)
-		right, _ := columnCut(ordered[:cut], boxes)
-		if best > height || len(left) > 0 || len(right) > 0 {
+		if best > height || hasColumns(ordered[:cut], boxes) || hasColumns(ordered[cut:], boxes) {
 			return append(partition(ordered[:cut], boxes, depth+1), partition(ordered[cut:], boxes, depth+1)...)
 		}
 	}
 	return [][]int{ordered}
 }
 
-func makeRows(indices []int, lines []Line, boxes []bounds, preserve bool) []layoutRow {
-	ordered := append([]int(nil), indices...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		a, b := boxes[ordered[i]], boxes[ordered[j]]
-		if a.y0 != b.y0 {
-			return a.y0 < b.y0
-		}
-		return a.x0 < b.x0
+func baselines(indices []int, boxes []bounds, preserve bool) []layoutRow {
+	ordered := slices.Clone(indices)
+	slices.SortStableFunc(ordered, func(i, j int) int {
+		a, b := boxes[i], boxes[j]
+		return cmp.Or(cmp.Compare(a.y0, b.y0), cmp.Compare(a.x0, b.x0))
 	})
 	var rows []layoutRow
 	for _, index := range ordered {
 		b := boxes[index]
-		match := -1
-		if !preserve {
-			for j := len(rows) - 1; j >= 0; j-- {
-				r := rows[j].box
-				if b.y0-r.y1 > max(b.height(), r.height()) {
-					break
-				}
-				if math.Abs(b.y1-r.y1) <= .35*min(b.height(), r.height()) &&
-					max(b.height(), r.height()) <= 1.5*min(b.height(), r.height()) {
-					match = j
-					break
-				}
+		// A tight word box can sit inside the line without sharing its bottom
+		// edge. Group by vertical overlap before ordering fragments by X.
+		if !preserve && len(rows) > 0 {
+			row := &rows[len(rows)-1]
+			r := row.box
+			overlap := min(r.y1, b.y1) - b.y0
+			if overlap >= .6*min(b.height(), r.height()) {
+				row.indices = append(row.indices, index)
+				row.box = r.union(b)
+				continue
 			}
 		}
-		if match < 0 {
-			rows = append(rows, layoutRow{[]int{index}, b, ""})
-		} else {
-			rows[match].indices = append(rows[match].indices, index)
-			rows[match].box = rows[match].box.union(b)
-		}
+		rows = append(rows, layoutRow{indices: []int{index}, box: b})
 	}
-	var merged []layoutRow
 	for i := range rows {
 		r := &rows[i]
-		sort.SliceStable(r.indices, func(i, j int) bool { return boxes[r.indices[i]].x0 < boxes[r.indices[j]].x0 })
-		start := len(merged)
-		for _, index := range r.indices {
-			b := boxes[index]
-			join := false
-			if len(merged) > start {
-				prev := &merged[len(merged)-1]
-				last := prev.indices[len(prev.indices)-1]
-				join = adjacentFragments(prev.box, boxes[last], b)
-				if join {
-					prev.indices = append(prev.indices, index)
-					prev.box = prev.box.union(b)
-					prev.text = joinText(prev.text, lines[index].Text, true)
+		slices.SortStableFunc(r.indices, func(i, j int) int { return cmp.Compare(boxes[i].x0, boxes[j].x0) })
+	}
+	return rows
+}
+
+// A word-level engine can return hundreds of fragments on one baseline.
+// Join each run once and retain the original indices for diagnostics.
+func mergeFragments(rows []layoutRow, lines []Line, boxes []bounds) []layoutRow {
+	merged := make([]layoutRow, 0, len(rows))
+	var parts []string
+	for i, row := range rows {
+		indices := row.indices
+		columns := false
+		for len(indices) != 0 {
+			first := indices[0]
+			box := boxes[first]
+			parts = append(parts[:0], lines[first].Text)
+			n := 1
+			for n < len(indices) {
+				left, right := indices[n-1], indices[n]
+				// Keep repeated gutters between controls, but allow a single
+				// generous space in running text or after a leading icon.
+				h := row.box.height()
+				if boxes[right].x0-box.x1 >= h && boxes[left].width() > h &&
+					(i > 0 && alignedGap(rows[i-1], boxes, boxes[right].x0) ||
+						i+1 < len(rows) && alignedGap(rows[i+1], boxes, boxes[right].x0)) {
+					columns = true
+					break
 				}
+				next := fragmentTail(box, boxes[left], boxes[right], lines[left].Text, lines[right].Text)
+				if next == "" {
+					break
+				}
+				parts = append(parts, joinSeparator(lines[left].Text, next), next)
+				box = box.union(boxes[right])
+				n++
 			}
-			if !join {
-				merged = append(merged, layoutRow{[]int{index}, b, lines[index].Text})
-			}
+			merged = append(merged, layoutRow{
+				indices: indices[:n:n], box: box, columns: columns,
+				text: strings.Join(parts, ""),
+			})
+			indices = indices[n:]
 		}
 	}
 	return merged
 }
 
-func adjacentFragments(row, left, right bounds) bool {
-	if gap := right.x0 - row.x1; gap >= 0 {
-		return gap <= 1.5*min(row.height(), right.height())
-	}
-	// A contained box cannot extend the text on this baseline.
-	if left.x0 == right.x0 || right.x1 <= left.x1 {
+func alignedGap(row layoutRow, boxes []bounds, x float64) bool {
+	h := row.box.height()
+	i, _ := slices.BinarySearchFunc(row.indices, x-.5*h, func(index int, target float64) int {
+		return cmp.Compare(boxes[index].x0, target)
+	})
+	if i == 0 || i == len(row.indices) {
 		return false
+	}
+	start := boxes[row.indices[i]].x0
+	return start <= x+.5*h && start-boxes[row.indices[i-1]].x1 >= h
+}
+
+// fragmentTail returns the text that extends the current run, or an empty
+// string when the observations should stay separate.
+func fragmentTail(row, left, right bounds, prev, next string) string {
+	if gap := right.x0 - row.x1; gap >= 0 {
+		if gap > 1.5*min(row.height(), right.height()) {
+			return ""
+		}
+		return next
+	}
+	if left.x0 == right.x0 || right.x1 <= left.x1 {
+		return ""
 	}
 	// Even a small overlap can cover more than half of a narrow punctuation mark.
 	height := min(left.height(), right.height())
 	overlap := left.x1 - right.x0
-	return overlap <= .1*height || overlap <= min(height, left.width()/2, right.width()/2)
-}
-
-func proseLike(text string) bool {
-	// Short UI labels on adjacent rows should not become a sentence.
-	cjkCount := 0
-	for _, r := range text {
-		if cjk(r) {
-			cjkCount++
-		}
+	if overlap <= .1*height || overlap <= min(height, left.width()/2, right.width()/2) {
+		return next
 	}
-	return cjkCount >= 6 || utf8.RuneCountInString(text) >= 20 || len(strings.Fields(text)) >= 3
+	// Overlapping observations can repeat part of a line. Require an exact
+	// match of at least two complete words before omitting the shared text.
+	first, _, ok := strings.Cut(next, " ")
+	if !ok || first == "" {
+		return ""
+	}
+	start := strings.LastIndex(prev, " "+first+" ")
+	if start < 0 {
+		return ""
+	}
+	rest, matched := strings.CutPrefix(next, prev[start+1:]+" ")
+	if !matched {
+		return ""
+	}
+	return rest
 }
 
 func cjk(r rune) bool {
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
 }
-func joinText(a, b string, fragment bool) string {
-	if a == "" {
-		return b
-	}
-	if b == "" {
-		return a
-	}
+
+// A Markdown destination can start on the next visual line.
+func linkDestination(last rune, next string) bool {
+	return strings.ContainsRune("]］】", last) && (strings.HasPrefix(next, "(https://") || strings.HasPrefix(next, "(http://"))
+}
+
+func joinSeparator(a, b string) string {
 	last, _ := utf8.DecodeLastRuneInString(a)
 	first, _ := utf8.DecodeRuneInString(b)
 	if unicode.IsSpace(last) || unicode.IsSpace(first) {
-		return a + b
+		return ""
 	}
 	if strings.ContainsRune("，。！？、：；）】》」』,.!?;:)]}", first) || strings.ContainsRune("（【《「『([{", last) {
-		return a + b
+		return ""
 	}
-	if cjk(last) || cjk(first) {
-		return a + b
+	if cjk(last) || cjk(first) || linkDestination(last, b) {
+		return ""
 	}
-	// Preserve a visible hyphen; never remove it as a guessed soft hyphen.
-	if !fragment && (last == '-' || last == '‐') {
-		return a + "\n" + b
-	}
-	return a + " " + b
+	return " "
 }
 
 func listItem(text string) bool {
@@ -312,11 +352,14 @@ func listItem(text string) bool {
 			return true
 		}
 	}
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
+	// The same numbered list can contain both ASCII and full-width markers.
+	rest := strings.TrimLeftFunc(s, unicode.IsDigit)
+	if rest == s || rest == "" {
+		return false
 	}
-	return i > 0 && i < len(s) && (s[i] == '.' || s[i] == ')' || strings.HasPrefix(s[i:], "、"))
+	marker, size := utf8.DecodeRuneInString(rest)
+	next, _ := utf8.DecodeRuneInString(rest[size:])
+	return strings.ContainsRune(")）、", marker) || (marker == '.' || marker == '．') && !unicode.IsDigit(next)
 }
 
 func literal(text string) bool {
@@ -324,7 +367,7 @@ func literal(text string) bool {
 	if strings.Contains(text, "\t") || strings.Contains(text, "  ") || strings.Contains(text, "|") {
 		return true
 	}
-	if strings.ContainsAny(s, "{}") || strings.Contains(s, ":=") || strings.HasSuffix(s, ";") {
+	if s == "return" || strings.ContainsAny(s, "{}") || strings.Contains(s, ":=") || strings.HasSuffix(s, ";") {
 		return true
 	}
 	for _, prefix := range []string{"//", "#", "func ", "def ", "class ", "const ", "let ", "var ", "import ", "return ", "http://", "https://"} {
