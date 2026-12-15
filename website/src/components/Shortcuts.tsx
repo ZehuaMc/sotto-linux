@@ -1,0 +1,61 @@
+const shortcuts = [
+  {
+    name: "划词翻译",
+    description: "选中文字，在原文旁查看译文",
+    windows: "Ctrl + Alt + D",
+    mac: "⌥ D",
+  },
+  {
+    name: "截图翻译",
+    description: "框选屏幕区域，在本机识别文字后翻译",
+    windows: "Ctrl + Alt + S",
+    mac: "⌥ S",
+  },
+  {
+    name: "输入翻译",
+    description: "输入文字，按回车查看译文",
+    windows: "Ctrl + Alt + A",
+    mac: "⌥ A",
+  },
+  {
+    name: "截图识字",
+    description: "框选文字，按回车复制原文",
+    windows: "未绑定",
+    mac: "未绑定",
+  },
+  {
+    name: "简约模式",
+    description: "划词或截图后只显示译文，再按一次切回气泡模式",
+    windows: "Ctrl + Alt + F",
+    mac: "⌥ F",
+  },
+  {
+    name: "翻译历史",
+    description: "按关键词查找记录，复制原文或译文",
+    windows: "Ctrl + Alt + H",
+    mac: "⌥ H",
+  },
+];
+
+export default function Shortcuts() {
+  return (
+    <section id="shortcuts">
+      <h2>常用快捷键</h2>
+      <div class="keys head">
+        <div>默认设置</div>
+        <span>Windows</span>
+        <span>macOS</span>
+      </div>
+      {shortcuts.map(({ name, description, windows, mac }) => (
+        <div class="keys">
+          <div>
+            <strong>{name}</strong>
+            <p>{description}</p>
+          </div>
+          <kbd>{windows}</kbd>
+          <kbd>{mac}</kbd>
+        </div>
+      ))}
+    </section>
+  );
+}
