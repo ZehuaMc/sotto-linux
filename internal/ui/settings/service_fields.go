@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -14,6 +15,8 @@ type serviceCredentialField struct {
 	name        string
 	label       string
 	placeholder string
+	optional    bool
+	help        string
 }
 
 var serviceCredentialFields = map[string][]serviceCredentialField{
@@ -39,7 +42,7 @@ var serviceCredentialFields = map[string][]serviceCredentialField{
 	},
 	"azure": {
 		{name: keys.AzureKey, label: "订阅密钥", placeholder: "Key 1 或 Key 2"},
-		{name: keys.AzureRegion, label: "区域", placeholder: "如 eastasia"},
+		{name: keys.AzureRegion, label: "区域", placeholder: "如 eastasia", optional: true, help: "全局资源请留空"},
 	},
 	"magpie":          nil,
 	"google":          nil,
@@ -73,12 +76,15 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			nameValue, baseValue = opts.Name, opts.BaseURL
 		}
 		nameValue = draftValue(draft.name, nameValue)
+		builtIn := svc == "openai"
 		namePlaceholder := "OpenAI 兼容"
-		if svc == "openai" {
+		baseHelp := "请填写服务商提供的 OpenAI 兼容接口地址"
+		if builtIn {
 			namePlaceholder = "OpenAI"
+			baseHelp = "留空使用 " + config.DefaultOpenAIBaseURL
 		}
 		v.renderServiceField(c.Key("name"), p, svc, serviceEditorField{
-			label: "服务名称", help: "显示在左侧列表、译文卡片与历史记录中",
+			label: "服务名称", optional: true, help: "显示在左侧列表、译文卡片与历史记录中",
 			placeholder: namePlaceholder, value: nameValue,
 		}, locked, func(value string) { v.editServiceName(svc, value) })
 
@@ -88,11 +94,8 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 			console = "openai"
 		}
 		base := serviceEditorField{
-			label: "Base URL", help: "OpenAI 兼容接口地址，如 " + config.DefaultOpenAIBaseURL,
+			label: "Base URL", optional: builtIn, help: baseHelp,
 			placeholder: config.DefaultOpenAIBaseURL, value: baseValue,
-		}
-		if svc != "openai" {
-			base.help = "请填写服务商提供的 OpenAI 兼容接口地址"
 		}
 		if opts == nil && (draft.magpie || len(draft.credentials) == 0) {
 			v.magpieLink(&base, magpie, draft.magpie, func() { v.fillMagpieService(svc, magpie.gateway) })
@@ -102,50 +105,41 @@ func (v *View) renderConnectionFields(c *ui.Context, p settingsPalette, svc stri
 
 	if svc == "magpie" {
 		v.renderMagpieOptions(c.Key("magpie"), p, saved.MagpieOptions(), draft, magpie, locked)
-	} else if model := saved.Model(svc); config.IsOpenAICompatibleID(svc) || model != nil {
-		value := ""
-		if model != nil {
-			value = *model
-		}
-		value = draftValue(draft.model, value)
-		placeholder := config.DefaultOpenAIModel
-		if def := defaultServiceSettings.Model(svc); def != nil {
-			placeholder = *def
-		}
-		field := serviceEditorField{label: "模型", help: "留空恢复默认模型", placeholder: placeholder, value: value}
+	} else if config.IsOpenAICompatibleID(svc) || saved.Model(svc) != nil {
+		field := serviceEditorField{label: "模型", value: draftValue(draft.model, saved.ModelName(svc))}
 		if draft.magpie {
-			field.help, field.placeholder = "", "请输入模型 ID"
+			field.placeholder = "请输入模型 ID"
 			field.models = magpie.modelsFor(draftValue(draft.baseURL, ""))
+		} else {
+			field.optional, field.help = true, "留空恢复默认模型"
+			field.placeholder = cmp.Or(defaultServiceSettings.ModelName(svc), config.DefaultOpenAIModel)
 		}
 		v.renderServiceField(c.Key("model"), p, svc, field, locked, func(value string) { v.editServiceModel(svc, value) })
 	}
 
-	for i, field := range credentialFieldsFor(svc) {
-		isStored := slices.Contains(stored, field.name)
-		edit := draft.credentials[field.name]
-		value := edit.value
-		help := ""
-		if field.name == keys.AzureRegion {
-			help = "可选，全局资源留空"
-		} else if isStored {
-			help = "凭证已加密保存在系统密钥环中"
+	for i, spec := range credentialFieldsFor(svc) {
+		edit := draft.credentials[spec.name]
+		field := serviceEditorField{
+			credential: spec.name, label: spec.label, optional: spec.optional,
+			help: spec.help, placeholder: spec.placeholder, value: edit.value,
+			stored: slices.Contains(stored, spec.name), remove: edit.remove,
 		}
-		placeholder := field.placeholder
-		if isStored {
-			placeholder = "已保存，留空保留"
+		if field.stored {
+			field.placeholder = "已保存，留空保留"
+			if field.help == "" {
+				field.help = "凭证已加密保存在系统密钥环中"
+			}
 		}
-		if edit.remove {
-			placeholder = "保存后清除"
-			value = ""
+		if field.remove {
+			field.placeholder, field.value = "保存后清除", ""
 		}
-		var onConsole func()
 		if i == 0 && console != "" {
-			onConsole = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
+			field.link = consoleCaption
+			field.onLink = func() { v.openKeyPageAsync(v.actions.OpenKeyPage, console) }
 		}
-		v.renderServiceField(c.Key(field.name), p, svc, serviceEditorField{
-			credential: field.name, label: field.label, help: help, placeholder: placeholder, value: value,
-			stored: isStored, remove: edit.remove, link: consoleCaption, onLink: onConsole,
-		}, locked, func(value string) { v.editServiceCredential(svc, field.name, value) })
+		v.renderServiceField(c.Key(spec.name), p, svc, field, locked, func(value string) {
+			v.editServiceCredential(svc, spec.name, value)
+		})
 	}
 
 	if note, ok := serviceNotes[svc]; ok {
@@ -159,13 +153,25 @@ type serviceEditorField struct {
 	credential, label, help, placeholder, value string
 	link                                        string
 	onLink                                      func()
-	stored, remove                              bool
+	optional, stored, remove                    bool
+}
+
+func renderServiceFieldLabel(c *ui.Context, p settingsPalette, label string, optional bool) ui.Element {
+	var hint ui.Element
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(p.fg).SingleLine().Ellipsis("…")
+		if optional {
+			hint = ui.Text(c, "选填").FontSize(12).TextColor(p.muted).SingleLine()
+		}
+	})
+	return hint
 }
 
 func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, field serviceEditorField, locked bool, onChange func(string)) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
+		var hint ui.Element
 		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, field.label).FontSize(13).FontWeight(500).TextColor(p.fg)
+			hint = renderServiceFieldLabel(c, p, field.label, field.optional)
 			if field.inlineHint != "" || field.onLink != nil {
 				ui.Spacer(c)
 			}
@@ -189,7 +195,7 @@ func (v *View) renderServiceField(c *ui.Context, p settingsPalette, svc string, 
 				return
 			}
 			input := settingsTextInput(c.Key("input"), &field.value).
-				Label("编辑" + field.label).
+				Label("编辑" + field.label).DescribedBy(hint).
 				Placeholder(field.placeholder).
 				PlaceholderColor(p.placeholder).
 				Disabled(locked).

@@ -2136,6 +2136,24 @@ func TestSettingsConfiguredServiceMovesAheadOfKeylessAfterSave(t *testing.T) {
 	}
 }
 
+func TestAzureRegionOptionalInCatalogAndForm(t *testing.T) {
+	// The catalog asked for a region even though a global subscription only needs its key.
+	cfg := config.Default()
+	v := NewView(TabServices, cfg, Actions{
+		Credentials: func(string) (CredentialStatus, error) { return CredentialStatus{}, nil },
+	})
+	defer v.Dispose()
+	waitSettingsIdle(t, v)
+	tt := ui.NewTester(v.Render, 980, 700)
+	settingsClick(t, tt, "添加服务")
+	if !slices.Contains(tt.Texts(), "需 订阅密钥") {
+		t.Error("catalog should only require the Azure subscription key")
+	}
+	settingsClick(t, tt, "配置微软翻译")
+	assertServiceFieldOptional(t, tt, "编辑区域", !translate.RequiresCredential(cfg, "azure", keys.AzureRegion))
+	assertServiceFieldOptional(t, tt, "编辑订阅密钥", !translate.RequiresCredential(cfg, "azure", keys.AzureKey))
+}
+
 func TestSettingsCredentialRemovalRemovesServiceFromLeftList(t *testing.T) {
 	// Removing the last required key returns a built-in service to the Add Service catalog
 	// while keeping the user's current or moved selection clean.
@@ -2907,6 +2925,14 @@ func TestSettingsAddCatalogShowsCredentialStatusAndRetry(t *testing.T) {
 	}
 }
 
+func assertServiceFieldOptional(t *testing.T, tt *ui.Tester, label string, want bool) {
+	t.Helper()
+	field, ok := tt.AccessByRole(ui.RoleTextField, label)
+	if !ok || slices.Contains(field.DescribedBy, "选填") != want {
+		t.Fatalf("%s found=%v, hints=%v, want optional=%v", label, ok, field.DescribedBy, want)
+	}
+}
+
 func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 	// The form used to offer Save even when the active mode could not be persisted.
 	for _, adding := range []bool{false, true} {
@@ -2938,6 +2964,7 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 				}
 			}
 			settingsClick(t, tt, "自定义模式")
+			assertServiceFieldOptional(t, tt, "编辑自定义提示词", false)
 			checkSave(false)
 			settingsClick(t, tt, "编辑自定义提示词")
 			tt.Type("   ")
@@ -2948,6 +2975,7 @@ func TestServiceSaveRequiresValidPrompt(t *testing.T) {
 			tt.Key(0, ui.KeyBackspace)
 			checkSave(false)
 			settingsClick(t, tt, "总结模式")
+			assertServiceFieldOptional(t, tt, "编辑总结补充指令", true)
 			checkSave(true)
 		})
 	}
