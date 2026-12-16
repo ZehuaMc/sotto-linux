@@ -1,10 +1,12 @@
 {
   "name": "sotto",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "license": "GPL-3.0-only",
   "private": true,
   "type": "module",
-  "workspaces": ["website"],
+  "workspaces": [
+    "website"
+  ],
   "scripts": {
     "dev": "mygo dev",
     "build": "mygo build",
