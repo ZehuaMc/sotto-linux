@@ -38,12 +38,6 @@ type winEdit struct {
 	pid, thread     uint32
 }
 
-type editSelection struct {
-	start, end uint32
-	text       string
-	digest     [sha256.Size]byte
-}
-
 func threadFocus(thread uint32) uintptr {
 	var info struct {
 		size, flags                               uint32
@@ -145,36 +139,75 @@ func (e winEdit) readText() []uint16 {
 	return buffer[:got]
 }
 
-func (e winEdit) readSelection() (sel editSelection, content []uint16) {
-	if _, ok := e.style(); !ok {
-		return editSelection{}, nil
-	}
-	_, err := editMessage(e.control, editMessageGetSel, uintptr(unsafe.Pointer(&sel.start)), uintptr(unsafe.Pointer(&sel.end)))
-	if err != nil || sel.start >= sel.end {
-		return editSelection{}, nil
-	}
-	content = e.readText()
-	if sel.end > uint32(len(content)) {
-		return editSelection{}, nil
-	}
-	sel.text = windows.UTF16ToString(content[sel.start:sel.end])
-	// Keep the selection and a fingerprint while the card is open. The
-	// remainder of the field's text is needed only during the native calls.
-	bytes := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(content))), 2*len(content))
-	sel.digest = sha256.Sum256(bytes)
-	return sel, content
+func (e winEdit) selectionOffsets() (start, end uint32, ok bool) {
+	_, err := editMessage(e.control, editMessageGetSel, uintptr(unsafe.Pointer(&start)), uintptr(unsafe.Pointer(&end)))
+	return start, end, err == nil
 }
 
-func (e winEdit) replacement(original Selection) *Replacement {
+// Read-only Edit controls can still supply text. Never send WM_GETTEXT to
+// a password field, an unrelated control, or a custom editor.
+func (e winEdit) readEditFallback(ctx context.Context) (editSelection, error) {
+	style, enabled, known := e.editStyle()
+	if !known {
+		return editSelection{}, ErrSourceChanged
+	}
+	if style&editStylePassword != 0 {
+		return editSelection{}, ErrProtectedSelection
+	}
+	unicode, _, _ := procEditWindowUnicode.Call(e.control)
+	if !enabled || unicode == 0 {
+		return editSelection{}, nil
+	}
+	if !e.focusedControl() {
+		return editSelection{}, ErrSourceChanged
+	}
+	sel, content, err := readEditRange(ctx, e.selectionOffsets, e.readText)
+	if !e.focusedControl() {
+		return editSelection{}, ErrSourceChanged
+	}
+	if wantsReplacement(ctx) && style&editStyleReadOnly == 0 {
+		sel.fingerprint(content)
+	}
+	return sel, err
+}
+
+// Only replacement needs a digest of the entire field. The button never
+// retains the unselected text.
+func (sel *editSelection) fingerprint(content []uint16) {
+	if len(content) != 0 {
+		bytes := unsafe.Slice((*byte)(unsafe.Pointer(unsafe.SliceData(content))), 2*len(content))
+		sel.digest = sha256.Sum256(bytes)
+	}
+}
+
+func (e winEdit) readReplacementRange(ctx context.Context) (editSelection, []uint16, error) {
+	if _, ok := e.style(); !ok {
+		return editSelection{}, nil, nil
+	}
+	sel, content, err := readEditRange(ctx, e.selectionOffsets, e.readText)
+	sel.fingerprint(content)
+	return sel, content, err
+}
+
+func (e winEdit) replacement(ctx context.Context, original Selection, native editSelection) *Replacement {
 	if e.thread == 0 || original.Text == "" || original.uiaReplacementBlocked {
 		return nil
 	}
 	if style, enabled, known := e.editStyle(); known && (!enabled || style&(editStyleReadOnly|editStylePassword) != 0) {
 		return nil
 	}
-	var native editSelection
-	if e.focusedControl() && sameForeground(e.window, e.pid) {
-		native, _ = e.readSelection()
+	if native.text == "" {
+		if e.focusedControl() && sameForeground(e.window, e.pid) {
+			var err error
+			native, _, err = e.readReplacementRange(ctx)
+			if err != nil {
+				// Never turn a moved range into an unverified paste target.
+				return nil
+			}
+		}
+	} else if _, writable := e.style(); !writable {
+		// A readable Edit may still require the existing paste path.
+		native = editSelection{}
 	}
 	return &Replacement{
 		focus: e.requestReplacementFocus,
@@ -262,7 +295,10 @@ func (e winEdit) replace(ctx context.Context, sel editSelection, text string) er
 	if err != nil {
 		return err
 	}
-	current, content := e.readSelection()
+	current, content, err := e.readReplacementRange(ctx)
+	if err != nil {
+		return err
+	}
 	if current != sel || threadFocus(e.thread) != e.control || !sameForeground(e.window, e.pid) {
 		return ErrSourceChanged
 	}

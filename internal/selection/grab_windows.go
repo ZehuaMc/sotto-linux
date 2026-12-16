@@ -41,25 +41,45 @@ func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(co
 		}
 		var source winEdit
 		var capture chan Selection
-		if wantsReplacement(ctx) {
-			switch class {
-			case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
-				// Terminal selections are for copying, not editing.
-			default:
-				thread, _ := windowThread(hwnd)
-				source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
+		var standardEdit bool
+		switch class {
+		case "ConsoleWindowClass", "mintty", "CASCADIA_HOSTING_WINDOW_CLASS":
+			// Terminal selections are for copying, not editing.
+		default:
+			thread, _ := windowThread(hwnd)
+			source = winEdit{window: hwnd, control: threadFocus(thread), pid: pid, thread: thread}
+			if wantsReplacement(ctx) {
 				capture = make(chan Selection, 1)
-				if style, _, known := source.editStyle(); known && style&editStylePassword != 0 {
+			}
+			if style, enabled, known := source.editStyle(); known {
+				if style&editStylePassword != 0 {
 					return Selection{}, ErrProtectedSelection
 				}
+				standardEdit = enabled
 			}
 		}
 		sel, err := grabUIAFrom(ctx, pid, capture)
 		if sourceErr := check(ctx); sourceErr != nil {
 			return Selection{}, fmt.Errorf("foreground after UIA: %w", sourceErr)
 		}
+		var native editSelection
+		if standardEdit && sel.Text == "" && !errors.Is(err, ErrProtectedSelection) {
+			native, err = source.readEditFallback(ctx)
+			if err != nil {
+				return Selection{}, err
+			}
+			if native.text != "" {
+				if sourceErr := check(ctx); sourceErr != nil {
+					return Selection{}, sourceErr
+				}
+				sel.Text, sel.Via = native.text, "edit"
+				logSelection(ctx, "edit hit=range")
+			}
+		}
 		if err == nil && sel.Text != "" {
-			sel.Replacement = source.replacement(sel)
+			if capture != nil {
+				sel.Replacement = source.replacement(ctx, sel, native)
+			}
 			return sel, nil
 		}
 		if errors.Is(err, ErrProtectedSelection) {
@@ -74,7 +94,7 @@ func prepare(_ string, trigger selectionTrigger, protectClipboard bool) (func(co
 		if err == nil && capture != nil {
 			copied.uiaLocation, copied.uiaOrigin = sel.uiaLocation, sel.uiaOrigin
 			copied.uiaReplacementBlocked = sel.uiaReplacementBlocked
-			copied.Replacement = source.replacement(copied)
+			copied.Replacement = source.replacement(ctx, copied, editSelection{})
 			logSelection(ctx, "clipboard replacement pending=%t", copied.Replacement != nil)
 		}
 		return copied, err
