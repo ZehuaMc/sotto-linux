@@ -90,7 +90,17 @@ func (s macSource) check(ctx context.Context) error {
 	return nil
 }
 
-func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
+func (s macSource) remoteClient() (remote bool) {
+	mygo.RunOnMain(func() {
+		macnative.Pool(func() {
+			app := macnative.Class("NSRunningApplication").Send(macnative.Sel("runningApplicationWithProcessIdentifier:"), s.pid)
+			remote = macRemoteClient(macnative.GoString(app.Send(macnative.Sel("bundleIdentifier"))))
+		})
+	})
+	return remote
+}
+
+func prepare(shortcut string, trigger selectionTrigger, protectClipboard bool) (func(context.Context) (Selection, error), func(context.Context) error) {
 	s := prepareMacSource()
 	mainKey := hotkey.MacMainKeyCode(shortcut)
 	read := func(ctx context.Context) (Selection, error) {
@@ -99,11 +109,15 @@ func prepare(shortcut string, prompt, protectClipboard bool) (func(context.Conte
 		if wantsReplacement(ctx) {
 			target = &macReplacementTarget{}
 		}
-		sel, err := readMacSelection(ctx, s.check, func() error { return macnative.RequireAccessibility(prompt) }, func(ctx context.Context) (Selection, error) {
-			return readAX(ctx, s, target)
-		}, func(ctx context.Context) (Selection, error) {
+		permission := func() error { return macnative.RequireAccessibility(trigger == explicitSelection) }
+		native := func(ctx context.Context) (Selection, error) { return readAX(ctx, s, target) }
+		fallback := func(ctx context.Context) (Selection, error) {
+			if err := trigger.checkCopyFallback(ctx, s.remoteClient); err != nil {
+				return Selection{}, err
+			}
 			return copyMacSelection(ctx, s, mainKey, protectClipboard)
-		})
+		}
+		sel, err := readMacSelection(ctx, s.check, permission, native, fallback)
 		if target != nil {
 			if err == nil && sel.Text != "" && !target.disabled {
 				sel.Replacement = target.replacement(s, sel.Text)
@@ -137,7 +151,6 @@ func readMacSelection(ctx context.Context, check func(context.Context) error, pe
 	if err := check(ctx); err != nil {
 		return Selection{}, err
 	}
-	logSelection(ctx, "fallback=clipboard")
 	return copy(ctx)
 }
 
