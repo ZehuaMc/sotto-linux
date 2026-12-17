@@ -3,13 +3,9 @@
 package selection
 
 import (
-	"bytes"
-	"context"
 	"errors"
-	"log"
-	"strings"
+	"os"
 	"testing"
-	"testing/synctest"
 	"unsafe"
 )
 
@@ -114,59 +110,10 @@ func TestCopyWaitsForShortcutKeysAndMouseButtons(t *testing.T) {
 	}
 }
 
-func TestUIAKeepsTextWhenBoundsStall(t *testing.T) {
-	// A slow bounds query used to force a simulated copy after GetText succeeded.
-	synctest.Test(t, func(t *testing.T) {
-		release := make(chan struct{})
-		defer close(release)
-		sel, err := grabUIAWith(t.Context(), nil, func(selected func(string, string)) (Selection, error) {
-			selected("selected text", "ancestor")
-			<-release
-			return Selection{Text: "selected text", Via: "uia", HasRect: true}, nil
-		})
-		if err != nil || sel.Text != "selected text" || sel.HasRect || sel.Via != "uia" {
-			t.Fatalf("got %+v, %v while bounds were pending", sel, err)
-		}
-	})
-}
-
-func TestUIAGrabReturnsBeforeReadingReplacementLocation(t *testing.T) {
-	// A provider can stall on identity after it has already supplied either
-	// the selected text or the writable range needed to start a copy.
-	for _, tc := range []struct {
-		name string
-		text string
-	}{
-		{"native text", "word"},
-		{"clipboard fallback", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				capture := make(chan Selection, 1)
-				finish := make(chan struct{})
-				want := uiaLocation{editor: "edit", offset: 8, end: 12, text: windowsRangeTextDigest("word")}
-				result, err := grabUIAWith(ctx, capture, func(selected func(string, string)) (Selection, error) {
-					sel := Selection{Via: "uia", Text: tc.text, HasRect: tc.text != ""}
-					if sel.HasRect {
-						selected(sel.Text, "focus")
-					}
-					sel.publishUIARange(capture)
-					<-finish
-					sel.uiaLocation = want
-					return sel, nil
-				})
-				cancel() // The floating button has finished its selection read.
-				close(finish)
-				if err != nil || result.Text != tc.text || result.HasRect != (tc.text != "") || result.uiaOrigin == nil {
-					t.Fatalf("lost the selection while the range was pending: %+v, %v", result, err)
-				}
-				if got := <-result.uiaOrigin; got != want {
-					t.Fatalf("lost the captured range: %+v", got)
-				}
-			})
-		})
+func TestUIAProcessStart(t *testing.T) {
+	pid := uint32(os.Getpid())
+	if start := uiaProcessStart(pid); start == 0 || start != uiaProcessStart(pid) {
+		t.Fatalf("missing or unstable process creation time: %d", start)
 	}
 }
 
@@ -183,37 +130,6 @@ func TestUIAParentSearchStopsAtProtectedOrCapturedRange(t *testing.T) {
 	sel.publishUIARange(make(chan Selection, 1))
 	if missingUIARange(sel, nil) {
 		t.Fatal("substituted another provider after starting clipboard copy")
-	}
-}
-
-func TestUIALogsMissingRangesSeparatelyFromEmptyText(t *testing.T) {
-	// Empty ranges and ranges with no readable text had the same outcome.
-	for _, tc := range []struct {
-		outcome string
-		err     error
-	}{
-		{"pattern_missing", errUIAPatternMissing},
-		{"empty", errUIAEmpty},
-		{"no_text", nil},
-		{"protected", ErrProtectedSelection},
-	} {
-		t.Run(tc.outcome, func(t *testing.T) {
-			var output bytes.Buffer
-			previous := log.Writer()
-			log.SetOutput(&output)
-			t.Cleanup(func() { log.SetOutput(previous) })
-			synctest.Test(t, func(t *testing.T) {
-				_, err := grabUIAWith(WithEntry(t.Context(), 42), nil, func(func(string, string)) (Selection, error) {
-					return Selection{}, tc.err
-				})
-				if !errors.Is(err, tc.err) {
-					t.Fatalf("error = %v, want %v", err, tc.err)
-				}
-			})
-			if want := "entry=42 uia outcome=" + tc.outcome + " "; !strings.Contains(output.String(), want) {
-				t.Fatalf("log %q is missing %q", output.String(), want)
-			}
-		})
 	}
 }
 

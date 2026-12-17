@@ -136,12 +136,10 @@ func (target *macReplacementTarget) replace(ctx context.Context, source macSourc
 	if err := loadAXReplacement(); err != nil {
 		return err
 	}
-	select {
-	case axAdmission <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := axAdmission.acquire(ctx, 0); err != nil {
+		return err
 	}
-	defer func() { <-axAdmission }()
+	defer axAdmission.release()
 	if err := source.check(ctx); err != nil {
 		return err
 	}
