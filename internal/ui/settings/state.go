@@ -505,23 +505,25 @@ func (v *View) runTaskLoop() {
 	defer close(v.taskDone)
 	for {
 		v.mu.Lock()
-		if len(v.tasks) == 0 {
-			disposed := v.disposed
+		for len(v.tasks) > 0 {
+			// Leave the running task at the head until it finishes so
+			// PrepareQuit sees all unfinished work, including the last task.
+			task := v.tasks[0]
 			v.mu.Unlock()
-			if disposed {
-				return
-			}
-			select {
-			case <-v.taskWake:
-			case <-v.taskStop:
-			}
-			continue
+			task()
+			v.mu.Lock()
+			v.tasks[0] = nil
+			v.tasks = v.tasks[1:]
 		}
-		task := v.tasks[0]
-		v.tasks[0] = nil
-		v.tasks = v.tasks[1:]
+		disposed := v.disposed
 		v.mu.Unlock()
-		task()
+		if disposed {
+			return
+		}
+		select {
+		case <-v.taskWake:
+		case <-v.taskStop:
+		}
 	}
 }
 
@@ -1346,10 +1348,9 @@ func (v *View) PrepareQuit(retry func()) bool {
 	v.Dispose()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	select {
-	case <-v.taskDone:
+	// Canceling an idle quit would discard MyGo's pending Relaunch.
+	if len(v.tasks) == 0 {
 		return true
-	default:
 	}
 	if !v.quitWaiting {
 		v.quitWaiting = true

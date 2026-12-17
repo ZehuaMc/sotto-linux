@@ -2368,6 +2368,61 @@ func TestSettingsQuitWaitsForQueuedWrites(t *testing.T) {
 	})
 }
 
+func TestSettingsQuitWaitsForActiveRead(t *testing.T) {
+	// A read can still need the native loop even when no writes are pending.
+	synctest.Test(t, func(t *testing.T) {
+		started, release := make(chan struct{}), make(chan struct{})
+		v := NewView(TabGeneral, testSettingsConfig(), Actions{
+			ReadOpenAtLogin: func() bool {
+				close(started)
+				<-release
+				return true
+			},
+		})
+		defer v.Dispose()
+		v.RefreshOpenAtLogin()
+		<-started
+
+		retries := 0
+		if v.PrepareQuit(func() { retries++ }) {
+			t.Error("quit proceeded during the last active task")
+		}
+		synctest.Wait()
+		if retries != 0 {
+			t.Error("quit retried before the read completed")
+		}
+		close(release)
+		synctest.Wait()
+		if retries != 1 {
+			t.Fatalf("got %d retries, want one", retries)
+		}
+	})
+}
+
+func TestSettingsIdleQuitPreservesRelaunch(t *testing.T) {
+	// Opening Settings starts an idle worker, which used to cancel Relaunch.
+	synctest.Test(t, func(t *testing.T) {
+		v := NewView(TabGeneral, testSettingsConfig(), Actions{
+			ReadOpenAtLogin: func() bool { return true },
+		})
+		defer v.Dispose()
+		v.AttachWindow()
+		v.RefreshOpenAtLogin()
+		synctest.Wait()
+		v.DetachWindow()
+		synctest.Wait()
+
+		retried := false
+		if !v.PrepareQuit(func() { retried = true }) {
+			t.Fatal("idle settings worker blocked quit")
+		}
+		synctest.Wait()
+		if retried {
+			t.Fatal("idle quit retried after being allowed")
+		}
+	})
+}
+
 func TestSettingsTargetLanguageSelectAlignmentAndToggle(t *testing.T) {
 	for _, width := range []int{660, 780} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
